@@ -42,7 +42,7 @@ def compute_scenario_input_hash(project: Project, scenario: Scenario, *, shared_
         [(c.id, c.tag, c.chillerType, c.capacityUsrt, c.cop, c.copciOverride, c.htFactor, c.inputPowerKw, c.towerPowerKw, c.units, tuple(c.servedSpaceIds)) for c in hv.chillers],
         [(f.id, f.tag, f.systemType, f.mode, f.airflowCmm, f.staticPressurePa, f.motorPowerKw, f.baselinePowerKw, f.units) for f in hv.fans],
         [(p.id, p.tag, p.pumpRole, p.flowLpm, p.headM, p.motorPowerKw, p.baselinePowerKw, p.units) for p in hv.pumps],
-        [(v.id, v.tag, v.outdoorCapacityKw, v.indoorTotalCapacityKw, v.cspf, v.cspfBaseOverride, v.inputPowerKw, v.horizontalPipeM, v.verticalPipeM, v.bendCount, v.branchCount, v.servedAreaM2, tuple(v.servedSpaceIds)) for v in hv.vrfSystems],
+        [(v.id, v.tag, v.outdoorCapacityKw, v.indoorTotalCapacityKw, v.cspf, v.cspfBaseOverride, v.inputPowerKw, v.horizontalPipeM, v.verticalPipeM, v.bendCount, v.branchCount, v.pipeLossOverride, v.servedAreaM2, tuple(v.servedSpaceIds)) for v in hv.vrfSystems],
         [(u.id, u.tag, u.acCategory, u.capacityKw, u.cspf, u.inputPowerKw, u.efficiencyTier, u.units, u.servedAreaM2, tuple(u.servedSpaceIds)) for u in hv.individualUnits],
         [(t.code, t.enabled, t.areaRatio, t.customAlpha) for t in hv.savingTechs],
         [(l.id, l.spaceId, l.wattsPerUnit, l.quantity, l.controlFactor, l.sampledAreaM2, l.lpdBaseOverride) for l in scenario.lighting],

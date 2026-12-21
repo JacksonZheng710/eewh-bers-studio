@@ -159,20 +159,27 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
             conn = (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100.0
             if conn < 50.0 or conn > 130.0:
                 out.diagnostics.append(DiagnosticItem(id=f"diag_vrf_conn_{v.id}", severity="warning", module="hvac", targetId=v.id, field="indoorTotalCapacityKw", message=f"VRF 系統 {v.tag}：連結率 {conn:.1f}% 超出建議範圍（50%～130%）。"))
-        eq_len = round(max(0.0, v.horizontalPipeM) + 0.5 * max(0, v.bendCount) + 1.0 * max(0, v.branchCount), 2)
-        f_pipe = round(max(0.75, min(1.0, 1.0 - 0.0012 * max(0.0, eq_len - 7.5) - 0.0015 * max(0.0, v.verticalPipeM))), 4)
+        total_pipe = round(max(0.0, v.horizontalPipeM) + max(0.0, v.verticalPipeM), 2)
+        eq_len = round(total_pipe + 0.5 * (max(0, v.bendCount) + max(0, v.branchCount)), 2)
+        if v.pipeLossOverride is not None and 0.5 <= v.pipeLossOverride <= 1.0:
+            f_pipe = round(v.pipeLossOverride, 4)
+            loss_src = "型錄查表"
+        else:
+            f_pipe = round(max(0.75, min(1.0, 1.0 - 0.0012 * max(0.0, eq_len - 7.5) - 0.0015 * max(0.0, v.verticalPipeM))), 4)
+            loss_src = "自動估算"
+        cspf_eff = round(v.cspf * f_pipe, 3)
         cspf_b = v.cspfBaseOverride if (v.cspfBaseOverride and v.cspfBaseOverride > 0) else lookup_vrf_cspf_base(v.outdoorCapacityKw)
-        ueac = _finite(cspf_b / (v.cspf * f_pipe), 1.0, floor_min, 3.0)
+        ueac = _finite(cspf_b / max(cspf_eff, MIN_VALID_COP), 1.0, floor_min, 3.0)
         area = v.servedAreaM2 or sum(space_area.get(sid, 0.0) for sid in v.servedSpaceIds)
         vrf_area += area
         vrf_wsum += ueac * (area if area > 0 else v.outdoorCapacityKw)
         total_usrt += v.outdoorCapacityKw / 3.517
         vrf_kw += v.inputPowerKw if v.inputPowerKw > 0 else (v.outdoorCapacityKw / max(v.cspf, 1.0))
         out.provenance.append(FormulaProvenance(
-            metric=f"vrf_{v.tag}", label=f"VRF {v.tag} 配管修正 EAC", value=round(ueac, 3),
-            formula="CSPF_base / (CSPF × F_pipe)",
-            substituted=f"{cspf_b:.2f} / ({v.cspf:.2f} × {f_pipe:.4f}) [Leq={eq_len}m] = {ueac:.3f}",
-            citation=f"{citation}（VRF 多聯式配管修正）",
+            metric=f"vrf_{v.tag}", label=f"VRF {v.tag} 管損修正 EAC", value=round(ueac, 3),
+            formula="L相當 = L水平 + L垂直 + 0.5×(彎頭+分歧管)；實際CSPF = 出廠CSPF × F_pipe；EAC = CSPF_base / 實際CSPF",
+            substituted=f"L總={total_pipe}m, L相當={eq_len}m, F_pipe={f_pipe:.4f}({loss_src}) → 實際CSPF={cspf_eff:.3f}, EAC={cspf_b:.2f}/{cspf_eff:.3f}={ueac:.3f}",
+            citation=f"{citation}（VRF 多聯式冷媒管損修正）",
         ))
     if hvac.vrfSystems:
         denom = vrf_area if vrf_area > 0 else sum(v.outdoorCapacityKw for v in hvac.vrfSystems if v.outdoorCapacityKw > 0)

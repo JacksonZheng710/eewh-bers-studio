@@ -477,11 +477,33 @@ def build_ebers_3sheet_xlsx(project: Project, scenario_id: str | None = None) ->
         (32, 2, ["建築能效最終等級", res.gradeLabel, f"{res.grade} 級", f"距上一級尚差 {res.pointsToNextGrade} 分" if res.pointsToNextGrade is not None else "已達最高 1+ 級", ""]),
     ]
 
-    return _package_xlsx([
+    sheets: list[tuple[str, list[tuple[int, int, list[Any]]], list[str]]] = [
         ("綠建築計算表", s_gb, ["A1:I1", "A10:J10"]),
         ("建築能效計算表", s_bers, ["A1:E1"]),
-        ("熱負荷 樓面積", s_area, ["A1:M1"]),
-    ], official_bw=True)
+    ]
+    if scn.hvac.vrfSystems:
+        s_pipe: list[tuple[int, int, list[Any]]] = [
+            (1, 5, [f"VRF 多聯式冷媒管損計算表（管損表）— {m.projectName}"]),
+            (2, 1, [
+                "系統編號", "設備代號", "使用空間", "主機位置", "外機能力(kW)", "內機搭配(kW)", "搭配比",
+                "水平管長(m)", "垂直管長(m)", "總管長(m)", "轉彎數", "分歧管數", "相當管長(m)",
+                "主機修正係數", "效率係數", "出廠 CSPF", "實際 CSPF",
+            ]),
+        ]
+        for idx, v in enumerate(scn.hvac.vrfSystems, start=3):
+            t_len = max(0.0, v.horizontalPipeM) + max(0.0, v.verticalPipeM)
+            eq_l = t_len + 0.5 * (max(0, v.bendCount) + max(0, v.branchCount))
+            f_p = round(v.pipeLossOverride, 4) if (v.pipeLossOverride is not None and 0.5 <= v.pipeLossOverride <= 1.0) else round(max(0.75, min(1.0, 1.0 - 0.0012 * max(0.0, eq_l - 7.5) - 0.0015 * max(0.0, v.verticalPipeM))), 4)
+            s_pipe.append((idx, 4, [
+                f"系統{idx - 2}", v.tag, v.indoorLocation or "-", v.outdoorLocation or "-",
+                v.outdoorCapacityKw, v.indoorTotalCapacityKw, f"=IF(E{idx}=0,0,ROUND(F{idx}/E{idx},3))",
+                v.horizontalPipeM, v.verticalPipeM, f"=H{idx}+I{idx}",
+                v.bendCount, v.branchCount, f"=J{idx}+0.5*(K{idx}+L{idx})",
+                f_p, f"=N{idx}", v.cspf, f"=ROUND(P{idx}*O{idx},3)",
+            ]))
+        sheets.append(("管損表", s_pipe, ["A1:Q1"]))
+    sheets.append(("熱負荷 樓面積", s_area, ["A1:M1"]))
+    return _package_xlsx(sheets, official_bw=True)
 
 
 # ==============================================================================
@@ -686,6 +708,27 @@ def build_hvac_appendix_docx(project: Project, scenario_id: str | None = None) -
         wtbl(["設備編號", "型式", "台數", "風量(CMM)", "設計功率 PFi(kW)", "基準功率 PFci(kW)"], fan_rows),
         wp("1.3 送水系統（Pp / PPci）", bold=True, size_hp=22),
         wtbl(["設備編號", "用途", "台數", "流量(LPM)", "設計功率 PPi(kW)", "基準功率 PPci(kW)"], pmp_rows),
+        *(
+            [
+                wp("1.4 VRF 多聯式空調與冷媒管損表", bold=True, size_hp=22),
+                wtbl(
+                    ["設備編號", "外機(kW)", "內機(kW)", "總管長(m)", "相當管長(m)", "管損係數", "出廠 CSPF", "實際 CSPF"],
+                    [
+                        [
+                            v.tag, f"{v.outdoorCapacityKw:.1f}", f"{v.indoorTotalCapacityKw:.1f}",
+                            f"{v.horizontalPipeM + v.verticalPipeM:.2f}",
+                            f"{v.horizontalPipeM + v.verticalPipeM + 0.5 * (v.bendCount + v.branchCount):.2f}",
+                            f"{(v.pipeLossOverride if (v.pipeLossOverride is not None and 0.5 <= v.pipeLossOverride <= 1.0) else max(0.75, min(1.0, 1.0 - 0.0012 * max(0.0, (v.horizontalPipeM + v.verticalPipeM + 0.5 * (v.bendCount + v.branchCount)) - 7.5) - 0.0015 * v.verticalPipeM))):.4f}",
+                            f"{v.cspf:.2f}",
+                            f"{v.cspf * (v.pipeLossOverride if (v.pipeLossOverride is not None and 0.5 <= v.pipeLossOverride <= 1.0) else max(0.75, min(1.0, 1.0 - 0.0012 * max(0.0, (v.horizontalPipeM + v.verticalPipeM + 0.5 * (v.bendCount + v.branchCount)) - 7.5) - 0.0015 * v.verticalPipeM))):.3f}",
+                        ]
+                        for v in scn.hvac.vrfSystems
+                    ],
+                ),
+            ]
+            if scn.hvac.vrfSystems
+            else []
+        ),
         _wpage_break(),
 
         wp("2. 中央空調與個別空調系統節能計算表", bold=True, size_hp=26),

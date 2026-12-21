@@ -118,6 +118,9 @@ class VrfSystem(BaseModel):
     verticalPipeM: float = Field(default=3.0, ge=0.0)
     bendCount: int = Field(default=4, ge=0)
     branchCount: int = Field(default=2, ge=0)
+    pipeLossOverride: float | None = Field(default=None, ge=0.5, le=1.0)
+    indoorLocation: str = ""
+    outdoorLocation: str = ""
     servedAreaM2: float = Field(default=0.0, ge=0.0)
     servedSpaceIds: list[str] = Field(default_factory=list)
     notes: str = ""

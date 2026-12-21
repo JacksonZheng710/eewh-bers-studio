@@ -443,6 +443,40 @@ class EngineRegressionTests(unittest.TestCase):
             if cat == "GF":
                 self.assertAlmostEqual(r.gfRen2 or 0.0, 0.4676, places=4)
 
+    def test_golden_vrf_pipe_loss_table_exact(self) -> None:
+        """Anonymized golden regression locking VRF 管損表 (Leq = Lh + Lv + 0.5*(bends+branches) & catalog override)."""
+        from eewh_bers.models import BuildingMeta, HvacConfig, Project, Scenario, SpaceItem, VrfSystem
+
+        scn = Scenario(
+            name="VrfPipeLossGolden",
+            hvac=HvacConfig(
+                vrfSystems=[
+                    VrfSystem(tag="OU-1", outdoorCapacityKw=22.4, indoorTotalCapacityKw=24.9, cspf=6.09, cspfBaseOverride=4.62, horizontalPipeM=21.02, verticalPipeM=3.0, bendCount=5, branchCount=3, pipeLossOverride=0.975, servedAreaM2=200.0),
+                    VrfSystem(tag="OU-2", outdoorCapacityKw=22.4, indoorTotalCapacityKw=24.9, cspf=6.09, cspfBaseOverride=4.62, horizontalPipeM=61.35, verticalPipeM=3.0, bendCount=4, branchCount=3, pipeLossOverride=0.935, servedAreaM2=200.0),
+                    VrfSystem(tag="OU-3", outdoorCapacityKw=54.4, indoorTotalCapacityKw=54.8, cspf=6.09, cspfBaseOverride=4.62, horizontalPipeM=53.8, verticalPipeM=1.5, bendCount=12, branchCount=10, pipeLossOverride=0.940, servedAreaM2=500.0),
+                    VrfSystem(tag="OU-4", outdoorCapacityKw=44.8, indoorTotalCapacityKw=48.2, cspf=6.09, cspfBaseOverride=4.62, horizontalPipeM=48.4, verticalPipeM=1.5, bendCount=5, branchCount=7, pipeLossOverride=0.949, servedAreaM2=400.0),
+                ]
+            ),
+        )
+        prj = Project(
+            assessmentMode="eac_only", rulesetId="eberse_2024",
+            meta=BuildingMeta(projectName="AnonVrfPipeLoss"),
+            spaces=[SpaceItem(floor="1F", name="Hall", areaM2=1300.0, zoneCode="D1_GYM")],
+            scenarios=[scn], activeScenarioId=scn.id,
+        )
+        calc = calculate_all_scenarios(prj)
+        res = calc.scenarios[0].result
+        assert res is not None
+        prov_map = {p.metric: p.substituted for p in res.provenance}
+        self.assertIn("L相當=28.02m", prov_map["vrf_OU-1"])
+        self.assertIn("實際CSPF=5.938", prov_map["vrf_OU-1"])
+        self.assertIn("L相當=67.85m", prov_map["vrf_OU-2"])
+        self.assertIn("實際CSPF=5.694", prov_map["vrf_OU-2"])
+        self.assertIn("L相當=66.3m", prov_map["vrf_OU-3"])
+        self.assertIn("實際CSPF=5.725", prov_map["vrf_OU-3"])
+        self.assertIn("L相當=55.9m", prov_map["vrf_OU-4"])
+        self.assertIn("實際CSPF=5.779", prov_map["vrf_OU-4"])
+
 
 if __name__ == "__main__":
     unittest.main()

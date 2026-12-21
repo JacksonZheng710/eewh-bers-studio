@@ -329,6 +329,32 @@ class Z3FormalInvariantProofs(unittest.TestCase):
         self.assertEqual(s.check(), z3.unsat, "EEWH-2019 RS anchor values at 0.44, 0.80, 0.81 must be exact")
         s.pop()
 
+    def test_z3_inv09_vrf_pipe_loss_bounds_and_monotonicity(self) -> None:
+        """Prove VRF equivalent pipe length & F_pipe bounds [0.75, 1.0] and monotonic degradation with length."""
+        s = z3.Solver()
+        lh1, lh2, lv1, lv2, k1, k2 = z3.Reals("lh1 lh2 lv1 lv2 k1 k2")
+        leq = lambda lh, lv, k: lh + lv + z3.RealVal("0.5") * k
+        fpipe = lambda lh, lv, k: z3.If(
+            1 - z3.RealVal("0.0012") * z3.If(leq(lh, lv, k) > z3.RealVal("7.5"), leq(lh, lv, k) - z3.RealVal("7.5"), 0) - z3.RealVal("0.0015") * lv < z3.RealVal("0.75"),
+            z3.RealVal("0.75"),
+            z3.If(
+                1 - z3.RealVal("0.0012") * z3.If(leq(lh, lv, k) > z3.RealVal("7.5"), leq(lh, lv, k) - z3.RealVal("7.5"), 0) - z3.RealVal("0.0015") * lv > 1,
+                z3.RealVal(1),
+                1 - z3.RealVal("0.0012") * z3.If(leq(lh, lv, k) > z3.RealVal("7.5"), leq(lh, lv, k) - z3.RealVal("7.5"), 0) - z3.RealVal("0.0015") * lv,
+            ),
+        )
+        # 1. Bounds [0.75, 1.0]
+        s.push()
+        s.add(lh1 >= 0, lv1 >= 0, k1 >= 0, z3.Or(fpipe(lh1, lv1, k1) < z3.RealVal("0.75"), fpipe(lh1, lv1, k1) > 1))
+        self.assertEqual(s.check(), z3.unsat, "Auto VRF F_pipe must always lie in [0.75, 1.0]")
+        s.pop()
+        # 2. Monotonicity: longer pipe or more bends/branches can NEVER increase F_pipe
+        s.push()
+        s.add(lh1 >= 0, lv1 >= 0, k1 >= 0, lh2 >= lh1, lv2 >= lv1, k2 >= k1)
+        s.add(fpipe(lh2, lv2, k2) > fpipe(lh1, lv1, k1))
+        self.assertEqual(s.check(), z3.unsat, "Longer VRF pipe / more fittings must never increase F_pipe")
+        s.pop()
+
 
 class HypothesisPropertyTests(unittest.TestCase):
     """Randomized property-based tests (>=200 examples per property)."""
@@ -738,7 +764,8 @@ class HypothesisPropertyTests(unittest.TestCase):
         assert res is not None
 
         wb = openpyxl.load_workbook(BytesIO(build_excel_bytes(calc, scn.id, template_profile="ebers_official")), data_only=False)
-        self.assertEqual(wb.sheetnames, ["綠建築計算表", "建築能效計算表", "熱負荷 樓面積"])
+        for req_sh in ("綠建築計算表", "建築能效計算表", "熱負荷 樓面積"):
+            self.assertIn(req_sh, wb.sheetnames)
         cache: dict[tuple[str, str], float | str] = {}
         xl_el = float(_eval_wb_cell(wb, "綠建築計算表", "I7", cache))
         xl_si = float(_eval_wb_cell(wb, "建築能效計算表", "B17", cache))
@@ -800,6 +827,51 @@ class HypothesisPropertyTests(unittest.TestCase):
             compute_rs42_score(xl_eac, "RS_DETACHED", ruleset_id="eewh_2019_bc"),
             delta=0.01,
         )
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        lh=st.floats(min_value=0.0, max_value=150.0, allow_nan=False, allow_infinity=False),
+        lv=st.floats(min_value=0.0, max_value=50.0, allow_nan=False, allow_infinity=False),
+        bends=st.integers(min_value=0, max_value=30),
+        branches=st.integers(min_value=0, max_value=20),
+        cspf=st.floats(min_value=3.0, max_value=8.0, allow_nan=False, allow_infinity=False),
+        override=st.one_of(st.none(), st.floats(min_value=0.60, max_value=1.0, allow_nan=False, allow_infinity=False)),
+    )
+    def test_prop15_vrf_pipe_loss_sheet_formulas_and_hash_soundness(self, lh, lv, bends, branches, cspf, override) -> None:
+        prj = create_demo_project()
+        scn = prj.scenarios[1]
+        v = VrfSystem(
+            tag="OU-01", outdoorCapacityKw=44.8, indoorTotalCapacityKw=48.2,
+            cspf=round(cspf, 2), horizontalPipeM=round(lh, 2), verticalPipeM=round(lv, 2),
+            bendCount=bends, branchCount=branches,
+            pipeLossOverride=round(override, 4) if override is not None else None,
+            servedAreaM2=300.0,
+        )
+        scn.hvac.vrfSystems = [v]
+        calc = calculate_all_scenarios(prj)
+
+        wb = openpyxl.load_workbook(BytesIO(build_excel_bytes(calc, scn.id, template_profile="ebers_official")), data_only=False)
+        self.assertIn("管損表", wb.sheetnames)
+        cache: dict[tuple[str, str], float | str] = {}
+        xl_tot = float(_eval_wb_cell(wb, "管損表", "J3", cache))
+        xl_eq = float(_eval_wb_cell(wb, "管損表", "M3", cache))
+        xl_fp = float(_eval_wb_cell(wb, "管損表", "O3", cache))
+        xl_eff_cspf = float(_eval_wb_cell(wb, "管損表", "Q3", cache))
+        wb.close()
+
+        exp_tot = round(v.horizontalPipeM + v.verticalPipeM, 2)
+        exp_eq = round(exp_tot + 0.5 * (v.bendCount + v.branchCount), 2)
+        exp_fp = v.pipeLossOverride if v.pipeLossOverride is not None else round(max(0.75, min(1.0, 1.0 - 0.0012 * max(0.0, exp_eq - 7.5) - 0.0015 * v.verticalPipeM)), 4)
+        self.assertAlmostEqual(xl_tot, exp_tot, delta=0.02)
+        self.assertAlmostEqual(xl_eq, exp_eq, delta=0.02)
+        self.assertAlmostEqual(xl_fp, exp_fp, delta=0.001)
+        self.assertAlmostEqual(xl_eff_cspf, round(v.cspf * exp_fp, 3), delta=0.005)
+
+        # Cache hash soundness on pipeLossOverride mutation
+        h0 = compute_scenario_input_hash(prj, scn)
+        p2 = prj.model_copy(deep=True)
+        p2.scenarios[1].hvac.vrfSystems[0].pipeLossOverride = 0.88 if v.pipeLossOverride != 0.88 else 0.91
+        self.assertNotEqual(h0, compute_scenario_input_hash(p2, p2.scenarios[1]))
 
 
 if __name__ == "__main__":

@@ -42,6 +42,7 @@ export interface VrfSystem {
   id: string; tag: string; brandModel: string; outdoorCapacityKw: number; indoorTotalCapacityKw: number;
   cspf: number; cspfBaseOverride?: number | null; inputPowerKw: number;
   horizontalPipeM: number; verticalPipeM: number; bendCount: number; branchCount: number;
+  pipeLossOverride?: number | null; indoorLocation?: string; outdoorLocation?: string;
   servedAreaM2: number; servedSpaceIds: string[]; notes: string;
 }
 

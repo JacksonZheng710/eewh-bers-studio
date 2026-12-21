@@ -292,12 +292,15 @@ export default function App() {
                   )}
                   {hvacTab === 'vrf' && (
                     <SchemaGrid<VrfSystem>
-                      rows={activeScn.hvac.vrfSystems} selectedId={drawer?.id} addLabel="新增 VRF" pasteHint="點列於右側編輯配管水平／高低差與彎頭數"
+                      rows={activeScn.hvac.vrfSystems} selectedId={drawer?.id} addLabel="新增 VRF" pasteHint="點列於右側編輯管長、彎頭/分歧管數與原廠型錄管損係數覆寫"
                       columns={[
-                        { key: 'tag', label: '編號', type: 'text', width: 95 }, { key: 'brandModel', label: '廠牌型號', type: 'text' },
-                        { key: 'outdoorCapacityKw', label: '外機kW', type: 'number', step: '0.5', min: 0 }, { key: 'indoorTotalCapacityKw', label: '內機kW', type: 'number', step: '0.5', min: 0 },
-                        { key: 'ratio', label: '連結率', type: 'computed', width: 76, cellTone: (v) => { const r = v.outdoorCapacityKw > 0 ? (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100 : 0; return (r > 130 || (r > 0 && r < 50)) ? 'warn' : undefined; }, render: (v) => { const r = v.outdoorCapacityKw > 0 ? (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100 : 0; return <span style={{ color: r > 130 || r < 50 ? 'var(--status-warn-fg)' : undefined, fontWeight: 600 }}>{r.toFixed(0)}%</span>; } },
-                        { key: 'cspf', label: 'CSPF', type: 'number', step: '0.05', min: 0 }, { key: 'servedAreaM2', label: '面積m²', type: 'number', min: 0 },
+                        { key: 'tag', label: '編號', type: 'text', width: 88 }, { key: 'brandModel', label: '廠牌型號', type: 'text' },
+                        { key: 'outdoorCapacityKw', label: '外機kW', type: 'number', step: '0.5', min: 0, width: 78 }, { key: 'indoorTotalCapacityKw', label: '內機kW', type: 'number', step: '0.5', min: 0, width: 78 },
+                        { key: 'ratio', label: '搭配比', type: 'computed', width: 68, cellTone: (v) => { const r = v.outdoorCapacityKw > 0 ? (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100 : 0; return (r > 130 || (r > 0 && r < 50)) ? 'warn' : undefined; }, render: (v) => { const r = v.outdoorCapacityKw > 0 ? (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100 : 0; return <span style={{ color: r > 130 || r < 50 ? 'var(--status-warn-fg)' : undefined, fontWeight: 600 }}>{r.toFixed(0)}%</span>; } },
+                        { key: 'leq', label: '相當管長', type: 'computed', width: 76, render: (v) => `${(v.horizontalPipeM + v.verticalPipeM + 0.5 * (v.bendCount + v.branchCount)).toFixed(1)}m` },
+                        { key: 'cspf', label: '出廠CSPF', type: 'number', step: '0.05', min: 0, width: 78 },
+                        { key: 'effCspf', label: '實際CSPF', type: 'computed', width: 80, render: (v) => { const leq = v.horizontalPipeM + v.verticalPipeM + 0.5 * (v.bendCount + v.branchCount); const fp = (v.pipeLossOverride != null && v.pipeLossOverride >= 0.5 && v.pipeLossOverride <= 1) ? v.pipeLossOverride : Math.max(0.75, Math.min(1, 1 - 0.0012 * Math.max(0, leq - 7.5) - 0.0015 * v.verticalPipeM)); return <strong style={{ color: 'var(--color-primary)' }}>{(v.cspf * fp).toFixed(2)}</strong>; } },
+                        { key: 'servedAreaM2', label: '面積m²', type: 'number', min: 0, width: 78 },
                       ]}
                       onSelectRow={(r) => setDrawer({ kind: 'vrf', id: r.id })}
                       onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, id, patch) } }))}
@@ -443,14 +446,28 @@ export default function App() {
                     <div className="field"><label>備註</label><textarea rows={3} value={drawerChiller.notes} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: patchList(s.hvac.chillers, drawerChiller.id, { notes: e.target.value }) } }))} /></div>
                   </>
                 )}
-                {drawerVrf && (
-                  <>
-                    {([['horizontalPipeM', '水平管長(m)', '1'], ['verticalPipeM', '垂直落差(m)', '0.5'], ['bendCount', '彎頭數', '1'], ['branchCount', '分歧管數', '1']] as const).map(([k, lbl, st]) => (
-                      <div className="field" key={k}><label>{lbl}</label><input type="number" step={st} value={drawerVrf[k]} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, drawerVrf.id, { [k]: num(e.target.value) }) } }))} /></div>
-                    ))}
-                    <div className="field"><label>備註</label><textarea rows={3} value={drawerVrf.notes} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, drawerVrf.id, { notes: e.target.value }) } }))} /></div>
-                  </>
-                )}
+                {drawerVrf && (() => {
+                  const totL = drawerVrf.horizontalPipeM + drawerVrf.verticalPipeM;
+                  const eqL = totL + 0.5 * (drawerVrf.bendCount + drawerVrf.branchCount);
+                  const hasOvr = drawerVrf.pipeLossOverride != null && drawerVrf.pipeLossOverride >= 0.5 && drawerVrf.pipeLossOverride <= 1.0;
+                  const fPipe = hasOvr ? drawerVrf.pipeLossOverride! : Math.max(0.75, Math.min(1.0, 1.0 - 0.0012 * Math.max(0, eqL - 7.5) - 0.0015 * drawerVrf.verticalPipeM));
+                  return (
+                    <>
+                      <div style={{ padding: 10, borderRadius: 8, background: 'var(--color-rail)', border: '1px solid var(--color-border)', fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div className="mono">總管長 <strong>{totL.toFixed(2)} m</strong> ｜ 相當管長 <strong>{eqL.toFixed(2)} m</strong></div>
+                        <div className="mono">管損修正係數 <strong>{fPipe.toFixed(4)}</strong>（{hasOvr ? '型錄覆寫' : '自動估算'}）</div>
+                        <div className="mono" style={{ color: 'var(--color-primary)' }}>出廠 CSPF {drawerVrf.cspf.toFixed(2)} → 實際 <strong>{(drawerVrf.cspf * fPipe).toFixed(3)}</strong></div>
+                      </div>
+                      <div className="field"><label>使用空間（管損表用）</label><input type="text" placeholder="例：2F 辦公室" value={drawerVrf.indoorLocation || ''} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, drawerVrf.id, { indoorLocation: e.target.value }) } }))} /></div>
+                      <div className="field"><label>室外機位置（管損表用）</label><input type="text" placeholder="例：RF / 1F 平台" value={drawerVrf.outdoorLocation || ''} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, drawerVrf.id, { outdoorLocation: e.target.value }) } }))} /></div>
+                      {([['horizontalPipeM', '水平管長 (m)', '1'], ['verticalPipeM', '垂直管長／落差 (m)', '0.5'], ['bendCount', '轉彎數（彎頭）', '1'], ['branchCount', '分歧管接頭數', '1']] as const).map(([k, lbl, st]) => (
+                        <div className="field" key={k}><label>{lbl}</label><input type="number" step={st} value={drawerVrf[k]} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, drawerVrf.id, { [k]: num(e.target.value) }) } }))} /></div>
+                      ))}
+                      <div className="field"><label>管損修正係數覆寫（留空自動算，或填型錄值如 0.975 / 0.91）</label><input type="number" step="0.001" min={0.5} max={1.0} placeholder="自動估算" value={drawerVrf.pipeLossOverride ?? ''} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, drawerVrf.id, { pipeLossOverride: e.target.value ? Math.min(1, Math.max(0.5, num(e.target.value, 1))) : null }) } }))} /></div>
+                      <div className="field"><label>備註</label><textarea rows={3} value={drawerVrf.notes} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, drawerVrf.id, { notes: e.target.value }) } }))} /></div>
+                    </>
+                  );
+                })()}
               </aside>
             )}
           </div>
