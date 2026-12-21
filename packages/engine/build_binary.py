@@ -22,7 +22,11 @@ def main() -> None:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    import os
+
     entry = engine_dir / "eewh_bers" / "__main__.py"
+    masters_src = engine_dir / "eewh_bers" / "report" / "masters"
+    data_sep = ";" if os.name == "nt" else ":"
     cmd = [
         sys.executable,
         "-m",
@@ -38,6 +42,8 @@ def main() -> None:
         str(work_dir),
         "--specpath",
         str(work_dir),
+        "--add-data",
+        f"{masters_src}{data_sep}eewh_bers/report/masters",
         "--hidden-import",
         "eewh_bers.api",
         "--hidden-import",

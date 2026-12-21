@@ -76,31 +76,92 @@ def _eval_wb_cell(wb, sheet_name: str, coord: str, cache: dict[tuple[str, str], 
                 total += float(v) if isinstance(v, (int, float)) else 0.0
         return repr(total)
 
-    expr = re.sub(r"SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)", _repl_sum, expr)
+    def _repl_sumproduct(m: re.Match[str]) -> str:
+        c1, r1, c2, r2, c3, r3, c4, r4 = (
+            m.group(1), int(m.group(2)), m.group(3), int(m.group(4)),
+            m.group(5), int(m.group(6)), m.group(7), int(m.group(8)),
+        )
+        total = 0.0
+        for rr_a, rr_b in zip(range(r1, r2 + 1), range(r3, r4 + 1)):
+            va = _eval_wb_cell(wb, sheet_name, f"{c1}{rr_a}", cache)
+            vb = _eval_wb_cell(wb, sheet_name, f"{c3}{rr_b}", cache)
+            total += (float(va) if isinstance(va, (int, float)) else 0.0) * (float(vb) if isinstance(vb, (int, float)) else 0.0)
+        return repr(total)
+
+    expr = re.sub(r"SUMPRODUCT\(\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+),\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\)", _repl_sumproduct, expr)
+    expr = re.sub(r"SUM\(\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\)", _repl_sum, expr)
 
     def _repl_x_quoted(m: re.Match[str]) -> str:
-        sh, cell = m.group(1), m.group(2)
+        sh, cell = m.group(1), m.group(2).replace("$", "")
         return repr(_eval_wb_cell(wb, sh, cell, cache))
 
-    expr = re.sub(r"'([^']+)'!([A-Z]+\d+)", _repl_x_quoted, expr)
+    expr = re.sub(r"'([^']+)'!\$?([A-Z]+\$?\d+)", _repl_x_quoted, expr)
 
     def _repl_x_plain(m: re.Match[str]) -> str:
-        sh, cell = m.group(1), m.group(2)
+        sh, cell = m.group(1), m.group(2).replace("$", "")
         return repr(_eval_wb_cell(wb, sh, cell, cache))
 
-    expr = re.sub(r"([\w\u4e00-\u9fff.\-()]+)!([A-Z]+\d+)", _repl_x_plain, expr)
+    expr = re.sub(r"([A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff]*)!\$?([A-Z]+\$?\d+)", _repl_x_plain, expr)
 
     def _repl_local(m: re.Match[str]) -> str:
-        return repr(_eval_wb_cell(wb, sheet_name, m.group(1), cache))
+        return repr(_eval_wb_cell(wb, sheet_name, m.group(1).replace("$", ""), cache))
 
-    expr = re.sub(r"\b([A-Z]{1,2}\d+)\b", _repl_local, expr)
-    # Translate Excel operators & functions safely
+    expr = re.sub(r"(?<![A-Za-z0-9_])\$?([A-Z]{1,2}\$?\d+)\b", _repl_local, expr)
+    # Translate Excel IF(c, a, b) lazily into Python ((a) if (c) else (b)) so dead branches never divide by zero
+    def _rewrite_lazy_if(s: str) -> str:
+        while True:
+            m_if = re.search(r"(?<![A-Za-z0-9_])IF\(", s)
+            if not m_if:
+                return s
+            start = m_if.start()
+            i = m_if.end()
+            depth = 1
+            parts: list[str] = []
+            cur = i
+            in_str = False
+            while i < len(s) and depth > 0:
+                ch = s[i]
+                if ch == '"':
+                    in_str = not in_str
+                elif not in_str:
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                        if depth == 0:
+                            parts.append(s[cur:i])
+                            break
+                    elif ch == "," and depth == 1:
+                        parts.append(s[cur:i])
+                        cur = i + 1
+                i += 1
+            if len(parts) != 3:
+                return s
+            c_p, a_p, b_p = parts
+            s = s[:start] + f"(({a_p}) if ({c_p}) else ({b_p}))" + s[i + 1 :]
+
     expr = re.sub(r"(?<![<>!=])=(?!=)", "==", expr)
-    expr = expr.replace("MIN(", "min(").replace("MAX(", "max(").replace("ROUND(", "_xl_round(").replace("IF(", "_if(")
+    import math
+    expr = _rewrite_lazy_if(expr)
+    expr = (
+        expr.replace("ROUNDDOWN(", "_xl_rounddown(")
+        .replace("ROUND(", "_xl_round(")
+        .replace("MIN(", "min(")
+        .replace("MAX(", "max(")
+        .replace("OR(", "_or(")
+        .replace("AND(", "_and(")
+    )
     val = eval(
         expr,
         {"__builtins__": {}},
-        {"min": min, "max": max, "_xl_round": lambda x, d=0: round(float(x), int(d)), "_if": lambda c, a, b: a if c else b},
+        {
+            "min": min,
+            "max": max,
+            "_xl_round": lambda x, d=0: round(float(x), int(d)),
+            "_xl_rounddown": lambda x, d=0: math.floor(float(x) * (10 ** int(d))) / (10 ** int(d)),
+            "_or": lambda *args: any(bool(a) for a in args),
+            "_and": lambda *args: all(bool(a) for a in args),
+        },
     )
     res_val = float(val) if isinstance(val, (int, float)) else str(val)
     cache[key] = res_val
@@ -813,7 +874,7 @@ class HypothesisPropertyTests(unittest.TestCase):
         cache: dict[tuple[str, str], float | str] = {}
         xl_eac = float(_eval_wb_cell(wb, "EAC評估表有簽證表版", "N37", cache))
         xl_bc = float(_eval_wb_cell(wb, "系統得分(BC版)", "G5", cache))
-        xl_rs = float(_eval_wb_cell(wb, "透天住宅系統得分(RS版)", "G5", cache))
+        xl_rs = float(_eval_wb_cell(wb, "系統得分(RS版)", "G5", cache))
         wb.close()
 
         self.assertAlmostEqual(xl_eac, res.eacFinal, delta=0.015)

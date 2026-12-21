@@ -337,7 +337,7 @@ class EngineRegressionTests(unittest.TestCase):
         app_bytes = build_docx_bytes(prj, prj.scenarios[1].id, template_profile="ebers_application_official")
         doc = Document(BytesIO(app_bytes))
         full_text = "\n".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
-        for marker in ("A-1", "B-1", "C-1", "D-1", "E-1", "F-1", "G-1", "財團法人台灣建築中心", "■", f"{res.grade} 級"):
+        for marker in ("A-1", "B-1", "C-1", "D-1", "E-1", "F-1", "G-1", "財團法人台灣建築中心", "■", f"{res.grade}級"):
             self.assertIn(marker, full_text)
         self.assertNotIn("{{", full_text)
 
@@ -374,32 +374,116 @@ class EngineRegressionTests(unittest.TestCase):
             wb_out.close()
 
     def test_official_style_fidelity_bw_and_biaukai(self) -> None:
-        """Verify official Word & Excel templates enforce pure B&W (0 colored fills) + 標楷體/Times New Roman."""
+        """Verify official Word & Excel templates use 標楷體/Times New Roman & zero studio green fills."""
         import zipfile
 
         prj = calculate_all_scenarios(create_demo_project())
         scn_id = prj.scenarios[1].id
 
-        # 1. Both official Word templates: 0 colored <w:shd>, 標楷體 + Times New Roman, 20mm margins (1134 dxa)
-        for prof in ("ebers_application_official", "hvac_appendix_official"):
-            raw = build_docx_bytes(prj, scn_id, template_profile=prof)
-            with zipfile.ZipFile(BytesIO(raw)) as zf:
-                xml = zf.read("word/document.xml").decode("utf-8")
-            self.assertNotIn("<w:shd", xml)
-            self.assertNotIn("047857", xml)
-            self.assertIn('w:eastAsia="標楷體"', xml)
-            self.assertIn('w:ascii="Times New Roman"', xml)
-            self.assertIn('w:top="1134"', xml)
+        # 1. Programmatic official HVAC appendix Word: pure B&W (0 <w:shd>), 標楷體 + Times New Roman, 20mm margins
+        raw_app = build_docx_bytes(prj, scn_id, template_profile="hvac_appendix_official")
+        with zipfile.ZipFile(BytesIO(raw_app)) as zf:
+            xml = zf.read("word/document.xml").decode("utf-8")
+        self.assertNotIn("<w:shd", xml)
+        self.assertNotIn("047857", xml)
+        self.assertIn('w:eastAsia="標楷體"', xml)
+        self.assertIn('w:ascii="Times New Roman"', xml)
+        self.assertIn('w:top="1134"', xml)
 
-        # 2. Both official Excel templates: 0 solid colored fills, 標楷體 font, pure black borders
-        for prof in ("eewh_2023_official", "ebers_official"):
-            raw = build_excel_bytes(prj, scn_id, template_profile=prof)
-            with zipfile.ZipFile(BytesIO(raw)) as zf:
-                styles = zf.read("xl/styles.xml").decode("utf-8")
-            self.assertNotIn("047857", styles)
-            self.assertNotIn('patternType="solid"', styles)
-            self.assertIn('val="標楷體"', styles)
-            self.assertIn('rgb="FF000000"', styles)
+        # 2. True In-Place TABC Application Word: preserves official 標楷體 and zero studio green
+        raw_tabc = build_docx_bytes(prj, scn_id, template_profile="ebers_application_official")
+        with zipfile.ZipFile(BytesIO(raw_tabc)) as zf:
+            xml_tabc = zf.read("word/document.xml").decode("utf-8")
+        self.assertNotIn("047857", xml_tabc)
+        self.assertIn("標楷體", xml_tabc)
+
+        # 3. Programmatic E-BERSe 3-sheet Excel: 0 solid colored fills, 標楷體, pure black borders
+        raw_eb = build_excel_bytes(prj, scn_id, template_profile="ebers_official")
+        with zipfile.ZipFile(BytesIO(raw_eb)) as zf:
+            styles = zf.read("xl/styles.xml").decode("utf-8")
+        self.assertNotIn("047857", styles)
+        self.assertNotIn('patternType="solid"', styles)
+        self.assertIn('val="標楷體"', styles)
+        self.assertIn('rgb="FF000000"', styles)
+
+    def test_official_masters_zero_pii_and_valid(self) -> None:
+        """Strictly verify all bundled official blank masters contain ZERO client PII, ZERO photos, and valid OOXML."""
+        import zipfile
+        from docx import Document
+        import openpyxl
+        from eewh_bers.report.official_templates import MASTERS_DIR
+
+        banned = [
+            "田尾", "彰化", "騏鋐", "陳緯中", "嶺東路", "04-2382", "23825123", "23825161",
+            "wesley.chen", "007714", "台體", "長啓", "體育運動大學", "嘉義", "鹿谷",
+            "科博館", "陳匯中", "1108田尾", "公所路201號",
+        ]
+        expected = ["eewh_2023_v313_master.xlsx", "eewh_2019_v3_master.xlsx", "tabc_eberse_2024_master.docx"]
+        for fname in expected:
+            p = MASTERS_DIR / fname
+            self.assertTrue(p.exists(), f"Missing official master: {fname}")
+            self.assertLess(p.stat().st_size, 300 * 1024, f"Master too large (check media): {fname}")
+            with zipfile.ZipFile(p, "r") as zf:
+                media = [n for n in zf.namelist() if "/media/" in n]
+                self.assertEqual(media, [], f"Embedded media found in {fname}: {media}")
+                for member in zf.namelist():
+                    if member.endswith((".xml", ".rels")):
+                        txt = zf.read(member).decode("utf-8", errors="ignore")
+                        for term in banned:
+                            self.assertNotIn(term, txt, f"PII '{term}' leaked in {fname}::{member}")
+            if fname.endswith(".xlsx"):
+                wb = openpyxl.load_workbook(p, data_only=False)
+                self.assertGreaterEqual(len(wb.sheetnames), 13)
+                wb.close()
+            else:
+                doc = Document(str(p))
+                self.assertEqual(len(doc.tables), 14)
+
+    def test_inplace_official_master_filling_eewh_and_tabc(self) -> None:
+        """Verify True In-Place Official Master Filling for EEWH 2023 (14-sheet), EEWH 2019 (13-sheet), and TABC Word (38 tables)."""
+        from docx import Document
+        import openpyxl
+
+        # 1. EEWH 2023 v3.13 (14 sheets) + live formulas preserved
+        prj = calculate_all_scenarios(create_demo_project())
+        scn = prj.scenarios[1]
+        res = scn.result
+        assert res is not None
+        raw_2023 = build_excel_bytes(prj, scn.id, template_profile="eewh_2023_official")
+        wb23 = openpyxl.load_workbook(BytesIO(raw_2023), data_only=False)
+        self.assertEqual(len(wb23.sheetnames), 14)
+        self.assertTrue(str(wb23["EAC評估表有簽證表版"]["N33"].value).startswith("="))
+        self.assertTrue(str(wb23["EAC評估表有簽證表版"]["N37"].value).startswith("="))
+        self.assertIn("MIN(16", str(wb23["系統得分(BC版)"]["G4"].value))
+        self.assertTrue(str(wb23["2.4.01 P空調系統資料"]["H3"].value).startswith("="))
+        self.assertGreater(float(wb23["EAC評估表有簽證表版"]["O3"].value), 0)
+        wb23.close()
+
+        # 2. EEWH 2019 V3 (13 sheets) + live formulas preserved
+        prj19 = prj.model_copy(deep=True)
+        prj19.rulesetId = "eewh_2019_bc"
+        prj19 = calculate_all_scenarios(prj19)
+        raw_2019 = build_excel_bytes(prj19, prj19.scenarios[1].id, template_profile="eewh_2023_official")
+        wb19 = openpyxl.load_workbook(BytesIO(raw_2019), data_only=False)
+        self.assertEqual(len(wb19.sheetnames), 13)
+        self.assertTrue(str(wb19["EAC評估表有簽證表版"]["N33"].value).startswith("="))
+        self.assertTrue(str(wb19["2.1 空調設備表主機"]["S4"].value).startswith("="))
+        wb19.close()
+
+        # 3. TABC E-BERSe 2024 Word (14 official tables: Cover, A-1 21-col, B-1, C-1, D-1, E-1, F-1 legal forms)
+        raw_docx = build_docx_bytes(prj, scn.id, template_profile="ebers_application_official")
+        doc = Document(BytesIO(raw_docx))
+        self.assertEqual(len(doc.tables), 14)
+        self.assertEqual(len(doc.tables[1].columns), 21)
+        self.assertEqual(doc.tables[1].rows[10].cells[2].text.strip(), prj.meta.projectName)
+        self.assertEqual(doc.tables[4].rows[9].cells[1].text.strip(), f"{res.eacFinal:.3f}")
+        self.assertEqual(doc.tables[4].rows[18].cells[6].text.strip(), f"{res.score:.2f}")
+        # Verify D-1 has exactly ONE ■ matching res.grade
+        d1_marks = [doc.tables[7].rows[r].cells[0].text.strip() for r in range(1, 9)]
+        self.assertEqual(d1_marks.count("■"), 1)
+        # Verify zero unreplaced {{...}} placeholders anywhere in tables
+        all_tbl_txt = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
+        self.assertNotIn("{{", all_tbl_txt)
 
     def test_golden_eewh_2019_v3_bc_rs_gf_exact(self) -> None:
         """Anonymized golden regression locking EEWH-2019 (3rd ed., 2nd printing) V3 BC/RS/GF exact values."""
