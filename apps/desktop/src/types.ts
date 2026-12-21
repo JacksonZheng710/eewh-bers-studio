@@ -1,5 +1,7 @@
 export type AssessmentMode = 'eac_only' | 'bers_full';
-export type RulesetId = 'eewh_2023_bc' | 'bersn_2024' | 'eberse_2024';
+export type RulesetId = 'eewh_2023_bc' | 'eewh_2026_bc' | 'eewh_2026_rs' | 'bersn_2024' | 'eberse_2024';
+export type EewhCategory = 'BC' | 'RS_DETACHED' | 'RS_APARTMENT' | 'GF';
+export type HscBuildingClass = 'general' | 'high_load' | 'special';
 export type EnvelopeMode = 'direct_input' | 'simplified_calc';
 export type NavSection = 'project' | 'spaces' | 'hvac' | 'lighting' | 'envelope' | 'extras' | 'overview' | 'export' | 'catalog';
 
@@ -10,6 +12,7 @@ export interface BuildingMeta {
   revisionLabel: string; ur: number; cfe: number; beta1: number;
   weightA: number; weightB: number; weightC: number; es: number;
   elevatorEf: number; hotWaterHpcKw: number; ehwe: number;
+  eewhCategory: EewhCategory; designCoolingLoadKw?: number | null; hscBuildingClass: HscBuildingClass;
 }
 
 export interface SpaceItem {
@@ -77,6 +80,11 @@ export interface ScenarioCalculationResult {
   eacCentral?: number | null; eacVrf?: number | null; eacIndividual?: number | null;
   eacFinal: number; eacPass: boolean; eacChillerRatio?: number | null; eacFanRatio?: number | null;
   eacPumpRatio?: number | null; eacRmCredit: number; totalChillerUsrt: number; totalHvacPowerKw: number;
+  rs42Central?: number | null; rs42Vrf?: number | null; rs42Individual?: number | null;
+  rs42ByEac: number; rs42Weighted: number; rs42Max: number;
+  gfRen2?: number | null; gfIsCentralDominant?: boolean | null;
+  rs3Bers2026: number; rs3Max: number;
+  acsM2PerUsrt?: number | null; hscRatio?: number | null; hscLimit: number; hscPass?: boolean | null;
   totalLightingWatts: number; averageLpd: number; baselineLpd: number; elFinal: number;
   eevFinal: number; eevModeUsed: EnvelopeMode; siStar: number; score: number;
   grade: string; gradeLabel: string; nextGrade?: string | null; pointsToNextGrade?: number | null;
@@ -115,6 +123,8 @@ export interface RulesetPayload {
   savingTechs: { code: string; label: string; alpha: number; evidenceHint: string }[];
   ratingTiers: { grade: string; label: string; min_score: number }[];
   cities: { name: string; ur: number }[];
+  eewhCategories?: { code: EewhCategory; label: string; coeff: number; baseline: number; max_score: number; formula: string }[];
+  hscLimits?: Record<HscBuildingClass, number>;
   defaultCatalog: CatalogItem[];
 }
 

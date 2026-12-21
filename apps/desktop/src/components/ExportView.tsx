@@ -62,7 +62,7 @@ export const ExportView: React.FC<{
         {Object.entries(files).map(([k, p]) => <div key={k} className="mono" style={{ fontSize: 12 }}>{k.toUpperCase()}: {p}</div>)}
       </div>
       <div className="card">
-        <h3 className="card-title">送審就緒檢查與 7 工作表預覽</h3>
+        <h3 className="card-title">送審就緒檢查與 8 工作表預覽</h3>
         {blocked ? (
           <div style={{ padding: 10, borderRadius: 6, background: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}><AlertCircle size={15} />尚有阻塞項目</strong>
@@ -75,7 +75,8 @@ export const ExportView: React.FC<{
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--color-muted-foreground)', lineHeight: 1.7 }}>
           <li><strong>EAC評估總表</strong>｜<strong>2.1_空調主機</strong>（動態公式）｜<strong>2.2_風機與2.3_水泵</strong></li>
           <li><strong>VRF個別與表2-4.8</strong>（Rm 動態公式）｜<strong>空間分區與照明EL</strong></li>
-          <li><strong>建築能效BERS計算表</strong>（完整含 HtEUI/HpEUI/weightC 公式與多方案對照）</li>
+          <li><strong>建築能效BERS計算表</strong>（完整含 HtEUI/HpEUI/weightC/γ 公式與多方案對照）</li>
+          <li><strong>RS42系統得分</strong>（BC / RS透天 / RS集合 / GF Ren2 / 2026 RS3 / Acs / HSC 全動態公式）</li>
           <li><strong>公式來源與檢核</strong>（完整數學式與法規依據）</li>
         </ul>
       </div>

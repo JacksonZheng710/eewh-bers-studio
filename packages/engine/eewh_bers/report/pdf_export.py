@@ -72,7 +72,8 @@ def build_pdf_bytes(project: Project, scenario_id: str | None = None) -> bytes:
         mk_table([
             ["核心指標", "計算結果", "基準／說明"],
             ["建築能效等級 / SCORE", f"{res.gradeLabel}（{res.score:.1f} 分）", f"距上一級差 {res.pointsToNextGrade} 分" if res.pointsToNextGrade is not None else "已達最高 1+ 級"],
-            ["空調系統節能效率 EAC", f"{res.eacFinal:.3f}", "合格（≤ 0.80）" if res.eacPass else "未達基準（> 0.80）"],
+            ["空調系統節能效率 EAC", f"{res.eacFinal:.3f}", "合格" if res.eacPass else "未達基準"],
+            [f"綠建築空調得分 RS42（{prj.meta.eewhCategory}）", f"{res.rs42ByEac:.3f} / {res.rs42Max:.1f} 分", f"分系統加權 {res.rs42Weighted:.3f} 分" + (f"｜2026 RS3 {res.rs3Bers2026:.1f}/{res.rs3Max:.0f}" if prj.assessmentMode == "bers_full" else "")],
             ["照明系統節能效率 EL", f"{res.elFinal:.3f}", f"平均 LPD {res.averageLpd:.2f} / 基準 {res.baselineLpd:.2f} W/m²"],
             ["建築外殼節能效率 EEV", f"{res.eevFinal:.3f}", f"模式：{res.eevModeUsed}"],
             ["耗電密度 EUI* / TEUI", f"{res.euiStar:.2f} / {res.teui:.2f} kWh/(m²·yr)", f"EUIn={res.euin:.1f} / EUIg={res.euig:.1f}"],

@@ -26,9 +26,24 @@ class SavingTechRule:
 
 
 RULESET_VERSIONS: dict[str, dict[str, Any]] = {
-    "eewh_2023_bc": {"id": "eewh_2023_bc", "label": "EEWH 綠建築基本型 (2023年版)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "綠建築評估手冊－基本型（2023年版）日常節能指標 EAC"},
+    "eewh_2023_bc": {"id": "eewh_2023_bc", "label": "EEWH 綠建築 (2023年版 BC/RS/GF)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "綠建築評估手冊（2023年版）日常節能指標 EAC / RS42 / Ren2"},
+    "eewh_2026_bc": {"id": "eewh_2026_bc", "label": "EEWH 綠建築基本型 (2026年版 RS3)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "2026年版綠建築評估手冊－基本型（以建築能效 BERS 換算 RS3）"},
+    "eewh_2026_rs": {"id": "eewh_2026_rs", "label": "EEWH 綠建築住宿類 (2026年版 RS3)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.90, "reference": "2026年版綠建築評估手冊－住宿類（以建築能效 BERS 換算 RS3）"},
     "bersn_2024": {"id": "bersn_2024", "label": "新建建築能效評估 BERSn (2024年版)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "2024年版建築能效評估手冊（BERSn）"},
     "eberse_2024": {"id": "eberse_2024", "label": "既有建築能效專家評估 E-BERSe (2024年版)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "既有建築能效專家評估系統 E-BERSe（2024年版）"},
+}
+
+EEWH_RS42_RULES: dict[str, dict[str, Any]] = {
+    "BC": {"code": "BC", "label": "EEWH-BC 基本型（非住宅）", "coeff": 53.3, "baseline": 0.80, "max_score": 16.0, "rs3_coeff": 0.68, "rs3_max": 34.0, "formula": "clamp(53.3 × (0.80 - EAC), 0, 16.0)"},
+    "RS_DETACHED": {"code": "RS_DETACHED", "label": "EEWH-RS 住宿類（透天住宅）", "coeff": 17.2, "baseline": 0.90, "max_score": 5.0, "rs3_coeff": 0.60, "rs3_max": 30.0, "formula": "clamp(17.2 × (0.90 - EAC), 0, 5.0)"},
+    "RS_APARTMENT": {"code": "RS_APARTMENT", "label": "EEWH-RS 住宿類（集合住宅）", "coeff": 13.8, "baseline": 0.90, "max_score": 4.0, "rs3_coeff": 0.60, "rs3_max": 30.0, "formula": "clamp(13.8 × (0.90 - EAC), 0, 4.0)"},
+    "GF": {"code": "GF", "label": "EEWH-GF 廠房類（Ren2）", "coeff": 1.67, "baseline": 1.00, "max_score": 18.0, "max_score_non_central": 9.0, "rs3_coeff": 0.68, "rs3_max": 34.0, "formula": "Ren2 = clamp(1.67 - 1.67 × EAC, 0, 1.0); 得分 = Ren2 × (18 中央型 / 9 非中央型)"},
+}
+
+HSC_LIMITS: dict[str, float] = {
+    "general": 1.35,
+    "high_load": 1.50,
+    "special": 2.00,
 }
 
 ZONE_BENCHMARKS: dict[str, ZoneBenchmark] = {
@@ -117,5 +132,7 @@ def serialize_rulesets_payload() -> dict[str, Any]:
         "savingTechs": [{"code": t.code, "label": t.label, "alpha": t.alpha, "evidenceHint": t.evidence_hint} for t in SAVING_TECH_RULES],
         "ratingTiers": BERS_RATING_TIERS,
         "cities": [{"name": k, "ur": v} for k, v in CITY_UR_DEFAULTS.items()],
+        "eewhCategories": list(EEWH_RS42_RULES.values()),
+        "hscLimits": HSC_LIMITS,
         "defaultCatalog": DEFAULT_CATALOG_ITEMS,
     }

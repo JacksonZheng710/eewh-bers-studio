@@ -246,6 +246,84 @@ class EngineRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(rb.score, 92.9, delta=0.1)
         self.assertEqual(rb.grade, "1+")
         self.assertAlmostEqual(rb.euiStar, 64.18, delta=0.05)
+        # 2026 EEWH-BC RS3 = 0.68 * (92.9 - 50) = 29.17
+        self.assertAlmostEqual(rb.rs3Bers2026, 29.17, delta=0.1)
+
+    def test_golden_eewh_2023_rs42_all_categories_and_hybrid_jensen(self) -> None:
+        """Anonymized golden regressions for EEWH-2023 BC/RS/GF RS42/Ren2 & hybrid cap behavior."""
+        from eewh_bers.models import (
+            BuildingMeta, ChillerUnit, FanUnit, HvacConfig, IndividualAcUnit,
+            Project, PumpUnit, SavingTechSelection, Scenario, SpaceItem,
+        )
+        # Golden 1: Central plant EAC=0.57 -> BC 12.259, RS_DETACHED 5.0, RS_APARTMENT 4.0, GF Ren2 0.7181 (central x18 = 12.926)
+        scn = Scenario(
+            name="Eewh2023Central",
+            hvac=HvacConfig(
+                centralServedAreaM2=5207.0,
+                chillers=[ChillerUnit(tag="C1", chillerType="水冷離心", capacityUsrt=322.1, cop=round(1484.3279 / 322.1, 4), copciOverride=round(1265.52 / 322.1, 4), htFactor=1.0, inputPowerKw=822.0, towerPowerKw=11.0)],
+                fans=[FanUnit(tag="F1", systemType="AHU", motorPowerKw=99.0, baselinePowerKw=round(99.0 / 0.621, 3))],
+                pumps=[PumpUnit(tag="P1", pumpRole="chilled", motorPowerKw=68.0, baselinePowerKw=round(68.0 / 1.254, 3))],
+                savingTechs=[SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=0.29)],
+            ),
+        )
+        for cat, expected_rs42, expected_max in [
+            ("BC", 12.259, 16.0),
+            ("RS_DETACHED", 5.0, 5.0),
+            ("RS_APARTMENT", 4.0, 4.0),
+            ("GF", 12.926, 18.0),
+        ]:
+            prj = Project(
+                assessmentMode="eac_only",
+                rulesetId="eewh_2023_bc",
+                meta=BuildingMeta(projectName="AnonEewh2023", eewhCategory=cat, designCoolingLoadKw=1000.0),
+                spaces=[SpaceItem(floor="1F", name="Main", areaM2=5207.0, zoneCode="D3_SCHOOL")],
+                scenarios=[scn.model_copy(deep=True)],
+                activeScenarioId=scn.id,
+            )
+            r = calculate_all_scenarios(prj).scenarios[0].result
+            assert r is not None
+            self.assertAlmostEqual(r.eacFinal, 0.57, places=2)
+            self.assertAlmostEqual(r.rs42ByEac, expected_rs42, places=3)
+            self.assertAlmostEqual(r.rs42Max, expected_max, places=1)
+            self.assertAlmostEqual(r.acsM2PerUsrt or 0.0, 16.17, delta=0.1)
+            self.assertAlmostEqual(r.hscRatio or 0.0, 1.133, delta=0.01)
+            self.assertTrue(r.hscPass)
+            if cat == "GF":
+                self.assertAlmostEqual(r.gfRen2 or 0.0, 0.7181, places=4)
+                self.assertTrue(r.gfIsCentralDominant)
+
+        # Golden 2: Hybrid central (EAC1~0.557) + individual (EAC2~0.479, saturates cap 16.0)
+        scn_hyb = Scenario(
+            name="EewhHybrid",
+            hvac=HvacConfig(
+                centralServedAreaM2=1987.1, inacFactor=1.2,
+                chillers=[ChillerUnit(tag="C1", chillerType="水冷螺旋", capacityUsrt=79.9, cop=5.15, copciOverride=5.0, htFactor=1.1, inputPowerKw=54.6, towerPowerKw=5.595)],
+                fans=[FanUnit(tag="F1", systemType="AHU", motorPowerKw=16.253, baselinePowerKw=38.5)],
+                pumps=[PumpUnit(tag="P1", pumpRole="chilled", motorPowerKw=13.055, baselinePowerKw=11.91)],
+                individualUnits=[IndividualAcUnit(tag="A1", capacityKw=40.0, cspf=5.8, efficiencyTier=1, servedAreaM2=432.1033)],
+                savingTechs=[SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=0.28)],
+            ),
+        )
+        # 2a. 3-decimal BERS precision: strict Jensen concavity holds (13.496 < 13.698)
+        prj_h3 = Project(
+            assessmentMode="eac_only", rulesetId="eberse_2024",
+            meta=BuildingMeta(projectName="AnonEewhHybrid3dp", eewhCategory="BC"),
+            spaces=[SpaceItem(floor="1F", name="Main", areaM2=2419.2, zoneCode="B2_OFFICE")],
+            scenarios=[scn_hyb], activeScenarioId=scn_hyb.id,
+        )
+        rh3 = calculate_all_scenarios(prj_h3).scenarios[0].result
+        assert rh3 is not None
+        self.assertAlmostEqual(rh3.rs42Individual or 0.0, 16.0, places=3)
+        self.assertLess(rh3.rs42Weighted, rh3.rs42ByEac)
+
+        # 2b. 2-decimal EEWH-2023 official rounding: 0.5457 -> 0.55 flips weighted (13.365) > by-EAC (13.325)
+        prj_h2 = prj_h3.model_copy(deep=True)
+        prj_h2.rulesetId = "eewh_2023_bc"
+        rh2 = calculate_all_scenarios(prj_h2).scenarios[0].result
+        assert rh2 is not None
+        self.assertAlmostEqual(rh2.eacFinal, 0.55, places=2)
+        self.assertAlmostEqual(rh2.rs42ByEac, 13.325, places=3)
+        self.assertAlmostEqual(rh2.rs42Weighted, 13.365, places=3)
 
 
 if __name__ == "__main__":

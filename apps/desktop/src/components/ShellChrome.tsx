@@ -6,7 +6,10 @@ import {
 } from 'lucide-react';
 import type { FormulaProvenance, NavSection, Project, Scenario } from '../types';
 
-const RULESET_SHORT: Record<string, string> = { eewh_2023_bc: 'EEWH 2023 BC', bersn_2024: 'BERSn 2024', eberse_2024: 'E-BERSe 2024' };
+const RULESET_SHORT: Record<string, string> = {
+  eewh_2023_bc: 'EEWH 2023', eewh_2026_bc: 'EEWH 2026 BC', eewh_2026_rs: 'EEWH 2026 RS',
+  bersn_2024: 'BERSn 2024', eberse_2024: 'E-BERSe 2024',
+};
 
 export function gradeColor(grade: string): string {
   return ({ '1+': 'var(--bers-1plus-bg)', '1': 'var(--bers-1-bg)', '2': 'var(--bers-2-bg)', '3': 'var(--bers-3-bg)', '4': 'var(--bers-4-bg)', '5': 'var(--bers-5-bg)', '6': 'var(--bers-6-bg)' } as Record<string, string>)[grade] || 'var(--bers-7-bg)';
@@ -103,7 +106,8 @@ export const KpiStrip: React.FC<{ project: Project; scenario: Scenario; onInspec
   return (
     <section className="kpi-strip" aria-label="即時能效核心指標">
       <div className="kpi-items">
-        {chip('eacFinal', '空調 EAC', res ? res.eacFinal.toFixed(3) : '—', res ? (res.eacPass ? '合格' : '>0.80') : undefined)}
+        {chip('eacFinal', '空調 EAC', res ? res.eacFinal.toFixed(3) : '—', res ? (res.eacPass ? '合格' : '偏高') : undefined)}
+        {chip('rs42ByEac', `RS42 (${project.meta.eewhCategory})`, res ? res.rs42ByEac.toFixed(2) : '—', res ? `/${res.rs42Max.toFixed(0)}分` : undefined)}
         {project.assessmentMode === 'bers_full' && (
           <>
             {chip('elFinal', '照明 EL', res ? res.elFinal.toFixed(3) : '—', res ? `${res.averageLpd.toFixed(1)} W/m²` : undefined)}
@@ -116,7 +120,7 @@ export const KpiStrip: React.FC<{ project: Project; scenario: Scenario; onInspec
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         {scenario.stale && <span className="badge-warn"><AlertTriangle size={13} />資料已修改，請按「計算」更新</span>}
         {res && project.assessmentMode === 'bers_full' && <span className="grade-badge" style={{ background: gradeColor(res.grade) }}>{res.gradeLabel}</span>}
-        {res && project.assessmentMode === 'eac_only' && <span className={res.eacPass ? 'badge-ok' : 'badge-danger'}>{res.eacPass ? 'EAC 合格（≤0.80）' : 'EAC 未達標'}</span>}
+        {res && project.assessmentMode === 'eac_only' && <span className={res.eacPass ? 'badge-ok' : 'badge-danger'}>{res.eacPass ? `RS42 ${res.rs42ByEac.toFixed(2)}/${res.rs42Max.toFixed(0)} 分` : 'EAC 未達標'}</span>}
       </div>
     </section>
   );

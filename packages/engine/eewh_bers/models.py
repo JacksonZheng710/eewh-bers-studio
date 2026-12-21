@@ -12,7 +12,9 @@ def _uid(p: str) -> str:
 
 
 AssessmentMode = Literal["eac_only", "bers_full"]
-RulesetId = Literal["eewh_2023_bc", "bersn_2024", "eberse_2024"]
+RulesetId = Literal["eewh_2023_bc", "eewh_2026_bc", "eewh_2026_rs", "bersn_2024", "eberse_2024"]
+EewhCategory = Literal["BC", "RS_DETACHED", "RS_APARTMENT", "GF"]
+HscBuildingClass = Literal["general", "high_load", "special"]
 ScenarioRole = Literal["baseline", "improved", "option"]
 EnvelopeMode = Literal["direct_input", "simplified_calc"]
 DiagnosticSeverity = Literal["error", "warning", "info"]
@@ -39,6 +41,9 @@ class BuildingMeta(BaseModel):
     elevatorEf: float = 0.0
     hotWaterHpcKw: float = 0.0
     ehwe: float = 1.0
+    eewhCategory: EewhCategory = "BC"
+    designCoolingLoadKw: float | None = Field(default=None, ge=0.0)
+    hscBuildingClass: HscBuildingClass = "general"
 
 
 class SpaceItem(BaseModel):
@@ -232,6 +237,20 @@ class ScenarioCalculationResult(BaseModel):
     eacRmCredit: float = 0.0
     totalChillerUsrt: float = 0.0
     totalHvacPowerKw: float = 0.0
+    rs42Central: float | None = None
+    rs42Vrf: float | None = None
+    rs42Individual: float | None = None
+    rs42ByEac: float = 0.0
+    rs42Weighted: float = 0.0
+    rs42Max: float = 16.0
+    gfRen2: float | None = None
+    gfIsCentralDominant: bool | None = None
+    rs3Bers2026: float = 0.0
+    rs3Max: float = 34.0
+    acsM2PerUsrt: float | None = None
+    hscRatio: float | None = None
+    hscLimit: float = 1.35
+    hscPass: bool | None = None
     totalLightingWatts: float
     averageLpd: float
     baselineLpd: float

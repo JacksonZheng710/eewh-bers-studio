@@ -44,6 +44,35 @@ export const OverviewDashboard: React.FC<{
       </div>
 
       <div className="card">
+        <div className="card-header">
+          <h3 className="card-title">綠建築空調系統得分（EEWH 2023 RS42 / GF Ren2 & 2026 RS3）</h3>
+          <span className={res.eacPass ? 'badge-ok' : 'badge-warn'}>類別：{project.meta.eewhCategory}</span>
+        </div>
+        <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))' }}>
+          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
+            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>2023 RS42（依總 EAC）</div>
+            <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--color-primary)' }}>{res.rs42ByEac.toFixed(3)} <span style={{ fontSize: 12 }}>/ {res.rs42Max.toFixed(1)} 分</span></div>
+            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>分系統加權：{res.rs42Weighted.toFixed(3)} 分{res.gfRen2 != null ? ` ｜ Ren2=${res.gfRen2.toFixed(4)}` : ''}</div>
+          </div>
+          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
+            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>2026 EEWH 能效得分 RS3</div>
+            <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>{res.rs3Bers2026.toFixed(2)} <span style={{ fontSize: 12 }}>/ {res.rs3Max.toFixed(0)} 分</span></div>
+            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>由 BERS SCORE {res.score.toFixed(1)} 分換算</div>
+          </div>
+          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
+            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>冰機服務面積比 Acs</div>
+            <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>{res.acsM2PerUsrt != null ? `${res.acsM2PerUsrt.toFixed(2)}` : '—'} <span style={{ fontSize: 12 }}>m²/RT</span></div>
+            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>總裝機 {res.totalChillerUsrt.toFixed(1)} USRT</div>
+          </div>
+          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
+            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>主機容量合理性 HSC</div>
+            <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: res.hscPass === false ? 'var(--status-warn-fg)' : undefined }}>{res.hscRatio != null ? res.hscRatio.toFixed(3) : '—'} <span style={{ fontSize: 12 }}>≤ {res.hscLimit.toFixed(2)}</span></div>
+            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>{res.hscPass == null ? '未填設計負荷' : (res.hscPass ? '檢核合格' : '偏高，建議檢核')}</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
         <div className="card-header"><h3 className="card-title">分項診斷子彈圖（對照基準線）</h3></div>
         {bullets.map((b) => {
           const good = b.metric === 'eevFinal' ? b.value >= b.target : b.value <= b.target;

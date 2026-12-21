@@ -21,6 +21,7 @@ import openpyxl
 import z3
 
 from eewh_bers.calc.bers import calculate_all_scenarios, compute_scenario_input_hash
+from eewh_bers.calc.eac import compute_rs42_score
 from eewh_bers.importers.excel_import import import_excel_sheet, inspect_excel_workbook
 from eewh_bers.io.project_store import create_demo_project, load_project_folder, save_project_folder
 from eewh_bers.models import (
@@ -136,6 +137,96 @@ class Z3FormalInvariantProofs(unittest.TestCase):
         eac_after = z3.RealVal("0.9") * (1 - (z3.RealVal("0.39") * (ar1 + delta) + z3.RealVal("0.29") * (ar2 - delta) + z3.RealVal("0.25") * ar3 + z3.RealVal("0.12") * ar4) * inac)
         s.add(eac_after > eac_before)
         self.assertEqual(s.check(), z3.unsat, "Upgrading Tier 2 area to Tier 1 must strictly improve individual EAC")
+
+    def test_z3_inv05_rs42_ren2_bounds_and_monotonicity(self) -> None:
+        """Prove bounds, monotonicity, and baseline vanishing for BC, RS_DETACHED, RS_APARTMENT, and GF Ren2."""
+        specs = [
+            ("BC", z3.RealVal("53.3"), z3.RealVal("0.80"), z3.RealVal("16.0")),
+            ("RS_DETACHED", z3.RealVal("17.2"), z3.RealVal("0.90"), z3.RealVal("5.0")),
+            ("RS_APARTMENT", z3.RealVal("13.8"), z3.RealVal("0.90"), z3.RealVal("4.0")),
+        ]
+        for name, coeff, base, cap in specs:
+            s = z3.Solver()
+            x, x1, x2 = z3.Reals("x x1 x2")
+            rs42 = lambda e: z3.If(coeff * (base - e) < 0, z3.RealVal(0), z3.If(coeff * (base - e) > cap, cap, coeff * (base - e)))
+            # Bounds
+            s.push()
+            s.add(z3.Or(rs42(x) < 0, rs42(x) > cap))
+            self.assertEqual(s.check(), z3.unsat, f"{name} RS42 must lie in [0, {cap}]")
+            s.pop()
+            # Monotonicity
+            s.push()
+            s.add(x1 <= x2, rs42(x1) < rs42(x2))
+            self.assertEqual(s.check(), z3.unsat, f"{name} RS42 must be non-increasing in EAC")
+            s.pop()
+            # Threshold vanishing
+            s.push()
+            s.add(x >= base, rs42(x) != 0)
+            self.assertEqual(s.check(), z3.unsat, f"{name} RS42 must be 0 when EAC >= {base}")
+            s.pop()
+
+        # GF Ren2 & score (central 18 / non-central 9)
+        s = z3.Solver()
+        x, x1, x2 = z3.Reals("x x1 x2")
+        ren2 = lambda e: z3.If(z3.RealVal("1.67") * (1 - e) < 0, z3.RealVal(0), z3.If(z3.RealVal("1.67") * (1 - e) > 1, z3.RealVal(1), z3.RealVal("1.67") * (1 - e)))
+        s.push()
+        s.add(z3.Or(ren2(x) < 0, ren2(x) > 1))
+        self.assertEqual(s.check(), z3.unsat, "GF Ren2 must lie in [0, 1]")
+        s.pop()
+        s.push()
+        s.add(x1 <= x2, ren2(x1) < ren2(x2))
+        self.assertEqual(s.check(), z3.unsat, "GF Ren2 must be non-increasing in EAC")
+        s.pop()
+
+    def test_z3_inv06_rs42_jensen_regimes_and_counterexamples(self) -> None:
+        """Prove exact Jensen concavity/convexity regimes for RS42_weighted vs RS42_by_eac + full-domain counterexamples."""
+        c, b, cap = z3.RealVal("53.3"), z3.RealVal("0.80"), z3.RealVal("16.0")
+        rs42 = lambda e: z3.If(c * (b - e) < 0, z3.RealVal(0), z3.If(c * (b - e) > cap, cap, c * (b - e)))
+        e1, e2, w1 = z3.Reals("e1 e2 w1")
+        w2 = 1 - w1
+        e_avg = w1 * e1 + w2 * e2
+        weighted = w1 * rs42(e1) + w2 * rs42(e2)
+        by_eac = rs42(e_avg)
+
+        # 1. Concave passing regime (0.40 <= e1, e2 <= 0.80): weighted <= by_eac ALWAYS
+        s = z3.Solver()
+        s.add(w1 > 0, w1 < 1, e1 >= z3.RealVal("0.40"), e1 <= z3.RealVal("0.80"), e2 >= z3.RealVal("0.40"), e2 <= z3.RealVal("0.80"))
+        s.add(weighted > by_eac)
+        self.assertEqual(s.check(), z3.unsat, "In passing regime [0.40, 0.80], RS42_weighted must be <= RS42_by_eac")
+
+        # 2. Convex non-saturated regime (e1, e2 >= 0.50): weighted >= by_eac ALWAYS
+        s2 = z3.Solver()
+        s2.add(w1 > 0, w1 < 1, e1 >= z3.RealVal("0.50"), e2 >= z3.RealVal("0.50"))
+        s2.add(weighted < by_eac)
+        self.assertEqual(s2.check(), z3.unsat, "In non-saturated regime [0.50, inf), RS42_weighted must be >= RS42_by_eac")
+
+        # 3. Full domain [0.40, 1.50]: Z3 finds concrete counterexamples in BOTH directions!
+        s_ce1 = z3.Solver()
+        s_ce1.add(w1 > 0, w1 < 1, e1 >= z3.RealVal("0.40"), e1 <= z3.RealVal("1.50"), e2 >= z3.RealVal("0.40"), e2 <= z3.RealVal("1.50"), weighted < by_eac)
+        self.assertEqual(s_ce1.check(), z3.sat, "Must find concrete hybrid counterexample with weighted < by_eac")
+
+        s_ce2 = z3.Solver()
+        s_ce2.add(w1 > 0, w1 < 1, e1 >= z3.RealVal("0.40"), e1 <= z3.RealVal("1.50"), e2 >= z3.RealVal("0.40"), e2 <= z3.RealVal("1.50"), weighted > by_eac)
+        self.assertEqual(s_ce2.check(), z3.sat, "Must find concrete hybrid counterexample with weighted > by_eac")
+
+    def test_z3_inv07_rs3_2026_bounds_continuity_and_monotonicity(self) -> None:
+        """Prove 2026 EEWH RS3 (BC max 34 / RS max 30) bounds, endpoints, and monotonicity in SCORE."""
+        for label, coeff, cap in [("BC_2026", z3.RealVal("0.68"), z3.RealVal("34")), ("RS_2026", z3.RealVal("0.60"), z3.RealVal("30"))]:
+            s = z3.Solver()
+            sc, sc1, sc2 = z3.Reals("sc sc1 sc2")
+            rs3 = lambda v: z3.If(coeff * (v - 50) < 0, z3.RealVal(0), z3.If(coeff * (v - 50) > cap, cap, coeff * (v - 50)))
+            s.push()
+            s.add(sc >= 0, sc <= 100, z3.Or(rs3(sc) < 0, rs3(sc) > cap))
+            self.assertEqual(s.check(), z3.unsat, f"{label} RS3 must lie in [0, {cap}]")
+            s.pop()
+            s.push()
+            s.add(z3.Or(rs3(z3.RealVal(50)) != 0, rs3(z3.RealVal(100)) != cap))
+            self.assertEqual(s.check(), z3.unsat, f"{label} RS3 endpoints at 50 and 100 must be exact")
+            s.pop()
+            s.push()
+            s.add(sc1 <= sc2, rs3(sc1) > rs3(sc2))
+            self.assertEqual(s.check(), z3.unsat, f"{label} RS3 must be monotonically non-decreasing in SCORE")
+            s.pop()
 
 
 class HypothesisPropertyTests(unittest.TestCase):
@@ -339,7 +430,8 @@ class HypothesisPropertyTests(unittest.TestCase):
         prj = calculate_all_scenarios(create_demo_project())
         xlsx_bytes = build_excel_bytes(prj)
         wb = openpyxl.load_workbook(BytesIO(xlsx_bytes), data_only=False)
-        self.assertEqual(len(wb.sheetnames), 7)
+        self.assertEqual(len(wb.sheetnames), 8)
+        self.assertIn("RS42系統得分", wb.sheetnames)
         wb.close()
 
         docx_bytes = build_docx_bytes(prj)
@@ -361,6 +453,121 @@ class HypothesisPropertyTests(unittest.TestCase):
             self.assertEqual(s1.result.inputHash, s2.result.inputHash)
             self.assertEqual(s1.result.score, s2.result.score)
             self.assertEqual(s1.result.euiStar, s2.result.euiStar)
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        category=st.sampled_from(["BC", "RS_DETACHED", "RS_APARTMENT", "GF"]),
+        hsc_cls=st.sampled_from(["general", "high_load", "special"]),
+        cop=st.floats(min_value=0.0, max_value=10.0, allow_nan=False, allow_infinity=False),
+        rm_alpha=st.floats(min_value=0.0, max_value=0.60, allow_nan=False, allow_infinity=False),
+        lgt_watts=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
+        design_load_kw=st.floats(min_value=10.0, max_value=2000.0, allow_nan=False, allow_infinity=False),
+        gamma=st.floats(min_value=0.0, max_value=0.25, allow_nan=False, allow_infinity=False),
+    )
+    def test_prop09_rs42_ren2_rs3_hsc_all_categories_and_past_bugs(
+        self, category, hsc_cls, cop, rm_alpha, lgt_watts, design_load_kw, gamma
+    ) -> None:
+        prj = create_demo_project()
+        prj.meta.eewhCategory = category
+        prj.meta.hscBuildingClass = hsc_cls
+        prj.meta.designCoolingLoadKw = round(design_load_kw, 1)
+        scn = prj.scenarios[1]
+        scn.hvac.chillers = [ChillerUnit(tag="C1", chillerType="水冷變頻螺旋", capacityUsrt=120.0, cop=cop, inputPowerKw=70.0)]
+        scn.hvac.savingTechs = [SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=rm_alpha)]
+        scn.lighting = [LightingEntry(spaceName="S1", fixtureModel="LED", wattsPerUnit=lgt_watts, quantity=50, sampledAreaM2=1000.0, lpdBaseOverride=15.0)]
+        scn.extras.renewableBonusFactor = round(gamma, 4)
+
+        res = calculate_all_scenarios(prj).scenarios[1].result
+        assert res is not None
+        for val in (res.eacFinal, res.elFinal, res.rs42ByEac, res.rs42Weighted, res.rs3Bers2026):
+            self.assertFalse(math.isnan(val) or math.isinf(val))
+        # Past bug locks: Rm <= 0.50 (lifted from 0.25), EL >= 0.40 statutory floor, EAC >= 0.40
+        self.assertLessEqual(res.eacRmCredit, 0.50)
+        self.assertGreaterEqual(res.elFinal, 0.40)
+        self.assertGreaterEqual(res.eacFinal, 0.40)
+        # RS42 / Ren2 / RS3 bounds
+        self.assertGreaterEqual(res.rs42ByEac, 0.0)
+        self.assertLessEqual(res.rs42ByEac, res.rs42Max + 1e-6)
+        self.assertGreaterEqual(res.rs42Weighted, 0.0)
+        self.assertLessEqual(res.rs42Weighted, res.rs42Max + 1e-6)
+        if category == "GF":
+            assert res.gfRen2 is not None
+            self.assertGreaterEqual(res.gfRen2, 0.0)
+            self.assertLessEqual(res.gfRen2, 1.0)
+        self.assertGreaterEqual(res.rs3Bers2026, 0.0)
+        self.assertLessEqual(res.rs3Bers2026, res.rs3Max + 1e-6)
+        # HSC consistency & diagnostic emission
+        assert res.hscRatio is not None and res.hscPass is not None
+        self.assertEqual(res.hscPass, res.hscRatio <= res.hscLimit)
+        has_hsc_warn = any(d.id == "diag_hsc_exceed" for d in res.diagnostics)
+        self.assertEqual(has_hsc_warn, not res.hscPass)
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        category=st.sampled_from(["BC", "RS_DETACHED", "RS_APARTMENT", "GF"]),
+        cop=st.floats(min_value=3.0, max_value=9.0, allow_nan=False, allow_infinity=False),
+        rm_alpha=st.floats(min_value=0.0, max_value=0.35, allow_nan=False, allow_infinity=False),
+        gamma=st.floats(min_value=0.0, max_value=0.15, allow_nan=False, allow_infinity=False),
+    )
+    def test_prop10_excel_live_rs42_and_rs3_formulas_match_python(self, category, cop, rm_alpha, gamma) -> None:
+        prj = create_demo_project()
+        prj.meta.eewhCategory = category
+        scn = prj.scenarios[1]
+        scn.hvac.chillers[0].cop = round(cop, 2)
+        scn.hvac.savingTechs = [SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=round(rm_alpha, 3))]
+        scn.extras.renewableBonusFactor = round(gamma, 4)
+
+        calc = calculate_all_scenarios(prj)
+        res = calc.scenarios[1].result
+        assert res is not None
+
+        wb = openpyxl.load_workbook(BytesIO(build_excel_bytes(calc, scn.id)), data_only=False)
+        ws = wb["RS42系統得分"]
+        evaluated = _eval_excel_sheet_col_b(ws)
+        wb.close()
+
+        by_label = {str(ws.cell(r, 1).value or "").strip(): evaluated.get(r) for r in range(1, ws.max_row + 1)}
+        self.assertAlmostEqual(by_label["EEWH-2023 BC 基本型 RS42"], compute_rs42_score(res.eacFinal, "BC"), delta=0.005)
+        self.assertAlmostEqual(by_label["EEWH-2023 RS 透天住宅 RS42"], compute_rs42_score(res.eacFinal, "RS_DETACHED"), delta=0.005)
+        self.assertAlmostEqual(by_label["EEWH-2023 RS 集合住宅 RS42"], compute_rs42_score(res.eacFinal, "RS_APARTMENT"), delta=0.005)
+        self.assertAlmostEqual(by_label["EEWH-GF 廠房類 Ren2"], max(0.0, min(1.0, 1.67 - 1.67 * res.eacFinal)), delta=0.001)
+        self.assertAlmostEqual(by_label["2026 EEWH-BC 非住宅 RS3"], max(0.0, min(34.0, 0.68 * (res.score - 50.0))), delta=0.05)
+        self.assertAlmostEqual(by_label["2026 EEWH-RS 住宅類 RS3"], max(0.0, min(30.0, 0.60 * (res.score - 50.0))), delta=0.05)
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        central_cop=st.floats(min_value=5.2, max_value=9.5, allow_nan=False, allow_infinity=False),
+        central_area=st.floats(min_value=200.0, max_value=5000.0, allow_nan=False, allow_infinity=False),
+        ind_area=st.floats(min_value=50.0, max_value=2000.0, allow_nan=False, allow_infinity=False),
+        ind_tier=st.sampled_from([1, 2, 3, 4]),
+    )
+    def test_prop11_hybrid_passing_rs42_jensen_and_hash_soundness(self, central_cop, central_area, ind_area, ind_tier) -> None:
+        prj = create_demo_project()
+        prj.meta.eewhCategory = "BC"
+        scn = prj.scenarios[1]
+        scn.hvac.centralServedAreaM2 = round(central_area, 1)
+        scn.hvac.chillers = [ChillerUnit(tag="C1", chillerType="水冷離心", capacityUsrt=120.0, cop=round(central_cop, 2), copciOverride=5.6, inputPowerKw=70.0)]
+        scn.hvac.fans = []
+        scn.hvac.pumps = []
+        scn.hvac.vrfSystems = []
+        scn.hvac.individualUnits = [IndividualAcUnit(tag="A1", capacityKw=20.0, cspf=5.5, efficiencyTier=ind_tier, servedAreaM2=round(ind_area, 1))]
+        scn.hvac.savingTechs = [SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=0.25)]
+
+        calc = calculate_all_scenarios(prj)
+        res = calc.scenarios[1].result
+        assert res is not None and res.eacCentral is not None and res.eacIndividual is not None
+        if res.eacCentral <= 0.80 and res.eacIndividual <= 0.80:
+            # Concave regime: weighted RS42 <= by-EAC RS42 (0.04 tolerance covers 3-decimal EAC rounding)
+            self.assertLessEqual(res.rs42Weighted, res.rs42ByEac + 0.04)
+
+        # Cache hash soundness for new EEWH fields
+        h0 = compute_scenario_input_hash(prj, scn)
+        p_cat = prj.model_copy(deep=True)
+        p_cat.meta.eewhCategory = "GF"
+        self.assertNotEqual(h0, compute_scenario_input_hash(p_cat, p_cat.scenarios[1]))
+        p_load = prj.model_copy(deep=True)
+        p_load.meta.designCoolingLoadKw = 500.0
+        self.assertNotEqual(h0, compute_scenario_input_hash(p_load, p_load.scenarios[1]))
 
 
 if __name__ == "__main__":

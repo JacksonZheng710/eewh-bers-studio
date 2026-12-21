@@ -14,7 +14,7 @@ import zipfile
 
 from eewh_bers.calc.bers import calculate_all_scenarios, compare_scenarios
 from eewh_bers.models import Project, Scenario
-from eewh_bers.rulesets.registry import SAVING_TECH_RULES, ZONE_BENCHMARKS, get_ruleset, lookup_chiller_copci
+from eewh_bers.rulesets.registry import EEWH_RS42_RULES, SAVING_TECH_RULES, ZONE_BENCHMARKS, get_ruleset, lookup_chiller_copci
 
 
 _COLS = tuple("" if i == 0 else chr(64 + i) for i in range(27))
@@ -169,8 +169,10 @@ def build_excel_bytes(project: Project, scenario_id: str | None = None) -> bytes
         (15, 4, ["節能技術優惠總計 Rm", res.eacRmCredit, "表 2-4.8", "詳 VRF個別與表2-4.8"]),
         (16, 4, ["總空調冷凍噸數", res.totalChillerUsrt, "USRT", "中央＋VRF＋個別折算合計"]),
         (17, 4, ["空調設備總用電功率 APC", res.totalHvacPowerKw, "kW", "主機＋風機＋水泵＋水塔＋DX"]),
-        (18, 2, ["建築物最終 EAC", res.eacFinal, "合格 ≤ 0.80", "合格（PASS）" if res.eacPass else "未達基準（需改善）"]),
-        (20, 0, ["專業技師／評估人員簽證欄：＿＿＿＿＿＿＿＿＿＿　日期：＿＿＿＿＿＿＿＿＿＿"]),
+        (18, 2, ["建築物最終 EAC", res.eacFinal, "合格 ≤ 0.80" if m.eewhCategory not in ("RS_DETACHED", "RS_APARTMENT") else "合格 ≤ 0.90", "合格（PASS）" if res.eacPass else "未達基準（需改善）"]),
+        (19, 2, [f"綠建築空調系統得分 RS42（{m.eewhCategory}）", res.rs42ByEac, f"滿分 {res.rs42Max:.1f} 分", f"分系統加權 {res.rs42Weighted:.3f} 分（詳 RS42系統得分）"]),
+        (20, 4, ["冰機服務面積比 Acs / 容量合理性 HSC", f"{res.acsM2PerUsrt if res.acsM2PerUsrt is not None else '-'} m²/RT ｜ HSC {res.hscRatio if res.hscRatio is not None else '-'}", f"HSC ≤ {res.hscLimit:.2f}", "合格" if res.hscPass else ("偏高需檢核" if res.hscPass is False else "未填設計負荷")]),
+        (22, 0, ["專業技師／評估人員簽證欄：＿＿＿＿＿＿＿＿＿＿　日期：＿＿＿＿＿＿＿＿＿＿"]),
     ]
 
     # Sheet 2: 2.1_空調主機
@@ -304,14 +306,35 @@ def build_excel_bytes(project: Project, scenario_id: str | None = None) -> bytes
                 (37, 4, ["預估年節電量", f"{diff['annualKwhSaved']:,.0f} kWh/yr", "預估年減碳量", f"{diff['annualCo2SavedKg']:,.0f} kgCO2e/yr"]),
             ])
 
-    # Sheet 7: 公式來源與檢核
+    # Sheet 7: RS42系統得分 (Live Excel formulas for BC / RS 透天 / RS 集合 / GF Ren2 / 2026 RS3)
+    cat_rule = EEWH_RS42_RULES.get(m.eewhCategory, EEWH_RS42_RULES["BC"])
+    gf_mult = 18.0 if (res.gfIsCentralDominant is not False) else 9.0
+    s_rs42: list[tuple[int, int, list[Any]]] = [
+        (1, 5, [f"EEWH 綠建築空調系統得分（RS42 / Ren2 / 2026 RS3）— {m.projectName}"]),
+        (3, 1, ["評估項目", "數值", "滿分／門檻", "公式與法規依據"]),
+        (4, 4, ["建築物最終 EAC", res.eacFinal, "下限 0.40", "來自 EAC評估總表"]),
+        (5, 4, ["目前指定綠建築類別", cat_rule["label"], f"上限 {res.rs42Max:.1f} 分", f"類別代碼：{m.eewhCategory}"]),
+        (6, 2, ["EEWH-2023 BC 基本型 RS42", "=MIN(16,MAX(0,53.3*(0.8-B4)))", "16.0 分", "clamp(53.3 × (0.80 - EAC), 0, 16.0)"]),
+        (7, 4, ["EEWH-2023 RS 透天住宅 RS42", "=MIN(5,MAX(0,17.2*(0.9-B4)))", "5.0 分", "clamp(17.2 × (0.90 - EAC), 0, 5.0)"]),
+        (8, 4, ["EEWH-2023 RS 集合住宅 RS42", "=MIN(4,MAX(0,13.8*(0.9-B4)))", "4.0 分", "clamp(13.8 × (0.90 - EAC), 0, 4.0)"]),
+        (9, 4, ["EEWH-GF 廠房類 Ren2", "=MIN(1,MAX(0,1.67-1.67*B4))", "0.0 ~ 1.0", "clamp(1.67 - 1.67 × EAC, 0, 1.0)"]),
+        (10, 4, ["EEWH-GF 廠房類系統得分", f"=B9*{gf_mult}", f"{gf_mult:.0f}.0 分", "中央型(>50%) ×18 / 非中央型(≤50%) ×9"]),
+        (11, 4, ["分系統加權 RS42（對照參考）", res.rs42Weighted, f"≤ {res.rs42Max:.1f} 分", "Σ(RS42_i × A_i)/ΣA_i；當分系統皆≤0.80 時必 ≤ 總 EAC 得分"]),
+        (12, 4, ["建築能效總分 SCORE", res.score, "100.0 分", "來自 建築能效BERS計算表"]),
+        (13, 2, ["2026 EEWH-BC 非住宅 RS3", "=MIN(34,MAX(0,0.68*(B12-50)))", "34.0 分", "2026年版：clamp(0.68 × (SCORE - 50), 0, 34.0)"]),
+        (14, 4, ["2026 EEWH-RS 住宅類 RS3", "=MIN(30,MAX(0,0.6*(B12-50)))", "30.0 分", "2026年版：clamp(0.60 × (SCORE - 50), 0, 30.0)"]),
+        (15, 4, ["中央冰機服務面積比 Acs", res.acsM2PerUsrt if res.acsM2PerUsrt is not None else "-", "m²/USRT", "中央空調面積 / ΣHCi"]),
+        (16, 4, ["主機容量合理性 HSC", res.hscRatio if res.hscRatio is not None else "-", f"上限 ≤ {res.hscLimit:.2f}", "合格" if res.hscPass else ("超過建議上限" if res.hscPass is False else "未填設計負荷")]),
+    ]
+
+    # Sheet 8: 公式來源與檢核
     s7: list[tuple[int, int, list[Any]]] = [(1, 5, ["計算公式來源追溯與檢核警示"]), (2, 1, ["指標", "計算值", "數學公式", "代入計算過程", "法規依據"])]
     for i, pv in enumerate(res.provenance, start=3):
         s7.append((i, 4, [pv.label, f"{pv.value} {pv.unit}".strip(), pv.formula, pv.substituted, pv.citation]))
 
     return _package_xlsx([
         ("EAC評估總表", s1), ("2.1_空調主機", s2), ("2.2_風機與2.3_水泵", s3),
-        ("VRF個別與表2-4.8", s4), ("空間分區與照明EL", s5), ("建築能效BERS計算表", s6), ("公式來源與檢核", s7),
+        ("VRF個別與表2-4.8", s4), ("空間分區與照明EL", s5), ("建築能效BERS計算表", s6), ("RS42系統得分", s_rs42), ("公式來源與檢核", s7),
     ])
 
 
@@ -394,13 +417,16 @@ def build_docx_bytes(project: Project, scenario_id: str | None = None) -> bytes:
             ["VRF 多聯式系統 EAC", f"{res.eacVrf:.3f}" if res.eacVrf is not None else "未配置", f"共 {len(scn.hvac.vrfSystems)} 組 VRF 系統"],
             ["個別／箱型空調 EAC", f"{res.eacIndividual:.3f}" if res.eacIndividual is not None else "未配置", f"共 {len(scn.hvac.individualUnits)} 項個別設備"],
             ["表 2-4.8 節能優惠 Rm", f"{res.eacRmCredit:.3f}", "已採計之空調節能技術"],
-            ["建築物最終 EAC", f"{res.eacFinal:.3f}", "合格（≤ 0.80）" if res.eacPass else "未達基準（> 0.80）"],
+            ["建築物最終 EAC", f"{res.eacFinal:.3f}", "合格" if res.eacPass else "未達基準"],
+            [f"綠建築空調得分 RS42（{m.eewhCategory}）", f"{res.rs42ByEac:.3f} / {res.rs42Max:.1f} 分", f"分系統加權 {res.rs42Weighted:.3f} 分" + (f"｜Ren2={res.gfRen2:.4f}" if res.gfRen2 is not None else "")],
+            ["Acs / 容量合理性 HSC", f"Acs {res.acsM2PerUsrt if res.acsM2PerUsrt is not None else '-'} m²/RT ｜ HSC {res.hscRatio if res.hscRatio is not None else '-'}", f"HSC 上限 ≤ {res.hscLimit:.2f}"],
         ]),
         _wp("五、照明（EL）、外殼（EEV）與建築能效總評", bold=True, size_hp=26, color="047857"),
         _wtbl(["指標名稱", "數值", "單位／說明"], [
             ["照明總瓦數 / 平均 LPD", f"{res.totalLightingWatts:,.1f} W / {res.averageLpd:.2f} W/m²", f"基準 LPD {res.baselineLpd:.2f} W/m²"],
             ["照明節能效率 EL / 外殼 EEV", f"EL {res.elFinal:.3f} ｜ EEV {res.eevFinal:.3f}", f"外殼模式：{res.eevModeUsed}"],
             ["簡易能效指標 SI* / SCORE", f"SI* {res.siStar:.4f} ｜ {res.score:.1f} 分", res.gradeLabel],
+            ["2026 綠建築能效得分 RS3", f"{res.rs3Bers2026:.2f} / {res.rs3Max:.0f} 分", "2026年版（BC 34分 / RS 30分）"],
             ["耗電密度 EUI* / TEUI / CEI*", f"{res.euiStar:.2f} / {res.teui:.2f} / {res.ceiStar:.2f}", "kWh/(m²·yr) & kgCO2e/(m²·yr)"],
         ]),
         _wp("六、公式計算過程與法規依據", bold=True, size_hp=26, color="047857"),

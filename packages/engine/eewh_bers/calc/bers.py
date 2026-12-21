@@ -18,7 +18,7 @@ from eewh_bers.models import (
     ScenarioCalculationResult,
     SpaceItem,
 )
-from eewh_bers.rulesets.registry import BERS_RATING_TIERS, ZONE_BENCHMARKS, get_ruleset
+from eewh_bers.rulesets.registry import BERS_RATING_TIERS, EEWH_RS42_RULES, ZONE_BENCHMARKS, get_ruleset
 
 
 def _hash_shared(project: Project) -> bytes:
@@ -27,7 +27,8 @@ def _hash_shared(project: Project) -> bytes:
         ENGINE_VERSION, project.assessmentMode, project.rulesetId,
         m.projectName, m.city, m.buildingType, m.ur, m.cfe, m.beta1,
         m.weightA, m.weightB, m.weightC, m.es, m.elevatorEf, m.hotWaterHpcKw, m.ehwe,
-        [(s.id, s.floor, s.name, s.count, s.areaM2, s.zoneCode, s.isAirConditioned, s.isExempt, s.aeuiOverride, s.leuiOverride, s.eeuiOverride) for s in project.spaces],
+        m.eewhCategory, m.designCoolingLoadKw, m.hscBuildingClass,
+        [(s.id, s.floor, s.name, s.count, s.areaM2, s.zoneCode, s.isAirConditioned, s.isExempt, s.aeuiOverride, s.leuiOverride, s.eeuiOverride, s.designCoolingLoadKw) for s in project.spaces],
     )
     return hashlib.blake2b(repr(shared).encode("utf-8"), digest_size=8).digest()
 
@@ -179,9 +180,16 @@ def calculate_scenario(project: Project, scenario: Scenario, *, precomputed_hash
     tier = next((t for t in BERS_RATING_TIERS if score >= t["min_score"]), BERS_RATING_TIERS[-1])
     pts_next = round(max(0.0, tier["next_score"] - score), 1) if tier["next_score"] is not None else None
 
+    # 2026 EEWH RS3 (BERS SCORE -> Green Building energy indicator score)
+    is_rs_2026 = (m.eewhCategory in ("RS_DETACHED", "RS_APARTMENT")) or (m.buildingType == "residential") or (project.rulesetId == "eewh_2026_rs")
+    rs3_rule = EEWH_RS42_RULES["RS_APARTMENT"] if is_rs_2026 else EEWH_RS42_RULES["BC"]
+    rs3_coeff, rs3_max = float(rs3_rule["rs3_coeff"]), float(rs3_rule["rs3_max"])
+    rs3_score = round(max(0.0, min(rs3_max, rs3_coeff * (score - 50.0))), 2)
+
     provs.extend([
         FormulaProvenance(metric="siStar", label="簡易能效指標 SI*", value=round(si_star, 4), formula=si_formula, substituted=f"{m.weightA:.2f}×({eac.eac_final:.3f}-{eev_final:.3f}×{m.es:.2f})+{m.weightB:.2f}×{el_final:.3f} = {si_star:.4f}", citation=citation),
-        FormulaProvenance(metric="score", label="建築能效得分 SCORE", value=round(score, 1), unit="分", formula="SI*≤0.8: 50+40×(0.8-SI*)/0.3；SI*>0.8: 50×(2-SI*)/1.2", substituted=f"{base_score:.2f} + 再生能源 {scenario.extras.renewableBonusScore:.1f} = {score:.1f} 分（{tier['label']}）", citation=citation),
+        FormulaProvenance(metric="score", label="建築能效得分 SCORE", value=round(score, 1), unit="分", formula="SI*≤0.8: 50+40×(0.8-SI*)/0.3；SI*>0.8: 50×(2-SI*)/1.2", substituted=f"{base_score:.2f}×(1+{scenario.extras.renewableBonusFactor:.3f}) + {scenario.extras.renewableBonusScore:.1f} = {score:.1f} 分（{tier['label']}）", citation=citation),
+        FormulaProvenance(metric="rs3Bers2026", label="2026 綠建築能效指標得分 RS3", value=rs3_score, unit="分", formula=f"clamp({rs3_coeff:.2f} × (SCORE - 50), 0, {rs3_max:.0f})", substituted=f"clamp({rs3_coeff:.2f} × ({score:.1f} - 50), 0, {rs3_max:.0f}) = {rs3_score:.2f} 分", citation="2026年版綠建築評估手冊（BC 非住宅 34 分 / RS 住宅 30 分）"),
         FormulaProvenance(metric="euiStar", label="耗電密度指標 EUI*", value=round(eui_star, 2), unit="kWh/(m²·yr)", formula="依 SCORE 內插 EUIn/EUIg/EUImax 並扣除 PV", substituted=f"EUIn={euin:.1f}, EUIg={euig:.1f}, EUImax={euimax:.1f}, 原始={eui_raw:.2f} - PV={pv_offset:.2f} = {eui_star:.2f}", citation=citation),
         FormulaProvenance(metric="ceiStar", label="碳排密度指標 CEI*", value=round(cei_star, 2), unit="kgCO2e/(m²·yr)", formula="CEI* = EUI* × β1", substituted=f"{eui_star:.2f} × {m.beta1:.3f} = {cei_star:.2f}", citation=citation),
     ])
@@ -192,6 +200,11 @@ def calculate_scenario(project: Project, scenario: Scenario, *, precomputed_hash
         eacCentral=eac.eac_central, eacVrf=eac.eac_vrf, eacIndividual=eac.eac_individual, eacFinal=eac.eac_final, eacPass=eac.eac_pass,
         eacChillerRatio=eac.chiller_ratio, eacFanRatio=eac.fan_ratio, eacPumpRatio=eac.pump_ratio, eacRmCredit=eac.rm_credit,
         totalChillerUsrt=eac.total_chiller_usrt, totalHvacPowerKw=eac.total_hvac_power_kw,
+        rs42Central=eac.rs42_central, rs42Vrf=eac.rs42_vrf, rs42Individual=eac.rs42_individual,
+        rs42ByEac=eac.rs42_by_eac, rs42Weighted=eac.rs42_weighted, rs42Max=eac.rs42_max,
+        gfRen2=eac.gf_ren2, gfIsCentralDominant=eac.gf_is_central_dominant,
+        rs3Bers2026=rs3_score, rs3Max=rs3_max,
+        acsM2PerUsrt=eac.acs_m2_per_usrt, hscRatio=eac.hsc_ratio, hscLimit=eac.hsc_limit, hscPass=eac.hsc_pass,
         totalLightingWatts=tot_lgt_w, averageLpd=avg_lpd, baselineLpd=base_lpd, elFinal=el_final,
         eevFinal=eev_final, eevModeUsed=scenario.envelope.mode,
         siStar=round(si_star, 4), score=round(score, 1), grade=tier["grade"], gradeLabel=tier["label"], nextGrade=tier["next_grade"], pointsToNextGrade=pts_next,
