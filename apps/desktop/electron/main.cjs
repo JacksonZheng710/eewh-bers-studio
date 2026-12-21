@@ -77,12 +77,20 @@ async function createWindow() {
     startPythonEngine(enginePort);
   }
 
+  const iconCandidates = [
+    path.join(__dirname, '../build/icon.ico'),
+    path.join(__dirname, '../build/icon.png'),
+    path.join(__dirname, '../dist/icon.png'),
+  ];
+  const windowIcon = iconCandidates.find((p) => fs.existsSync(p));
+
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1024,
     minHeight: 680,
     title: 'EEWH-BERS Studio',
+    ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

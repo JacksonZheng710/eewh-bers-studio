@@ -1,15 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  AlertCircle, AlertTriangle, ArrowLeftRight, BarChart3, BookOpen, Building2, Calculator,
-  CheckCircle2, Download, FileOutput, FileSpreadsheet, FileUp, Info, Layers, Lightbulb,
-  MinusCircle, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings2, Sun, SunMedium, Wind,
+  AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, BarChart3, BookOpen, Building2, Calculator,
+  CheckCircle2, Copy, Download, FileOutput, FileSpreadsheet, FileUp, Info, Layers, Leaf, Lightbulb,
+  MinusCircle, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings2, Sun, SunMedium, Trash2, Wind, Zap,
 } from 'lucide-react';
-import type { FormulaProvenance, NavSection, Project, Scenario } from '../types';
-
-const RULESET_SHORT: Record<string, string> = {
-  eewh_2023_bc: 'EEWH 2023', eewh_2026_bc: 'EEWH 2026 BC', eewh_2026_rs: 'EEWH 2026 RS',
-  bersn_2024: 'BERSn 2024', eberse_2024: 'E-BERSe 2024',
-};
+import type { AssessmentMode, FormulaProvenance, NavSection, Project, Scenario } from '../types';
 
 export function gradeColor(grade: string): string {
   return ({ '1+': 'var(--bers-1plus-bg)', '1': 'var(--bers-1-bg)', '2': 'var(--bers-2-bg)', '3': 'var(--bers-3-bg)', '4': 'var(--bers-4-bg)', '5': 'var(--bers-5-bg)', '6': 'var(--bers-6-bg)' } as Record<string, string>)[grade] || 'var(--bers-7-bg)';
@@ -17,34 +12,150 @@ export function gradeColor(grade: string): string {
 
 export const TopBar: React.FC<{
   project: Project; theme: 'light' | 'dark'; calculating: boolean;
-  onToggleTheme: () => void; onSelectScenario: (id: string) => void; onAddScenario: () => void;
+  onToggleTheme: () => void; onSwitchMode: (mode: AssessmentMode) => void;
+  onSelectScenario: (id: string) => void; onAddScenario: () => void;
+  onRenameScenario: (id: string, name: string) => void; onDuplicateScenario: (id: string) => void;
+  onDeleteScenario: (id: string) => void; onReorderScenarios: (fromIdx: number, toIdx: number) => void;
+  onSetScenarioRole: (id: string, role: Scenario['role']) => void;
   onOpenCompare: () => void; onOpenExcelImport: () => void; onImportPasc: () => void;
   onCalculate: () => void; onOpenExport: () => void;
-}> = ({ project, theme, calculating, onToggleTheme, onSelectScenario, onAddScenario, onOpenCompare, onOpenExcelImport, onImportPasc, onCalculate, onOpenExport }) => (
-  <header className="top-bar">
-    <div className="top-brand">
-      <span className="brand-chip">EEWH-BERS</span>
-      <span className="project-title" title={project.meta.projectName}>{project.meta.projectName}</span>
-      <span className="ruleset-pill">{project.assessmentMode === 'eac_only' ? '僅算 EAC' : RULESET_SHORT[project.rulesetId] || project.rulesetId}</span>
-    </div>
-    <nav className="scenario-bar" aria-label="評估方案切換">
-      {project.scenarios.map((s) => (
-        <button key={s.id} type="button" className={`scenario-pill ${s.id === project.activeScenarioId ? 'active' : ''}`} onClick={() => onSelectScenario(s.id)}>
-          {s.name}{s.result && !s.stale ? ` (${s.result.grade})` : ''}
-        </button>
-      ))}
-      <button type="button" className="scenario-pill" onClick={onAddScenario}><Plus size={14} />方案</button>
-      {project.scenarios.length >= 2 && <button type="button" className="scenario-pill" onClick={onOpenCompare}><ArrowLeftRight size={14} />並排比較</button>}
-    </nav>
-    <div className="top-actions">
-      <button type="button" onClick={onOpenExcelImport}><FileSpreadsheet size={15} />匯入 Excel</button>
-      <button type="button" onClick={onImportPasc}><FileUp size={15} />PASC</button>
-      <button type="button" className="btn-primary" onClick={onCalculate} disabled={calculating} title="重新計算（Ctrl+Enter）"><Calculator size={15} />{calculating ? '計算中…' : '計算'}</button>
-      <button type="button" onClick={onOpenExport}><Download size={15} />輸出報表</button>
-      <button type="button" className="btn-ghost" onClick={onToggleTheme} aria-label="切換亮暗主題">{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}</button>
-    </div>
-  </header>
-);
+}> = ({
+  project, theme, calculating, onToggleTheme, onSwitchMode, onSelectScenario, onAddScenario,
+  onRenameScenario, onDuplicateScenario, onDeleteScenario, onReorderScenarios, onSetScenarioRole,
+  onOpenCompare, onOpenExcelImport, onImportPasc, onCalculate, onOpenExport,
+}) => {
+  const [ctx, setCtx] = useState<{ x: number; y: number; id: string; idx: number } | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!ctx) return;
+    const close = () => setCtx(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtx(null); };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', onKey); };
+  }, [ctx]);
+
+  const startRename = (s: Scenario) => { setEditingId(s.id); setEditDraft(s.name); setCtx(null); };
+  const commitRename = () => {
+    if (editingId && editDraft.trim()) onRenameScenario(editingId, editDraft.trim());
+    setEditingId(null);
+  };
+  const ctxScenario = ctx ? project.scenarios.find((s) => s.id === ctx.id) : null;
+
+  return (
+    <header className="top-bar">
+      <div className="top-brand">
+        <img src="/icon.png" alt="EEWH-BERS" style={{ width: 22, height: 22, borderRadius: 5, flexShrink: 0 }} />
+        <span className="project-title" title={project.meta.projectName}>{project.meta.projectName}</span>
+        <div className="mode-switch" role="group" aria-label="快速切換評估模式（綠建築空調 vs 建築能效）">
+          <button
+            type="button"
+            className={project.assessmentMode === 'eac_only' ? 'active' : ''}
+            onClick={() => onSwitchMode('eac_only')}
+            title="切換為純綠建築空調計算（EAC / RS42 / Ren2），已輸入的照明與外殼資料仍會保留"
+          >
+            <Leaf size={13} />綠建築空調
+          </button>
+          <button
+            type="button"
+            className={project.assessmentMode === 'bers_full' ? 'active' : ''}
+            onClick={() => onSwitchMode('bers_full')}
+            title="切換為完整建築能效評估（BERS：空調＋照明＋外殼＋EUI*/SCORE/等級）"
+          >
+            <Zap size={13} />建築能效 BERS
+          </button>
+        </div>
+      </div>
+
+      <nav className="scenario-bar" aria-label="評估方案切換（支援雙擊改名、右鍵選單、拖曳排序）">
+        {project.scenarios.map((s, idx) => (
+          editingId === s.id ? (
+            <input
+              key={s.id}
+              type="text"
+              autoFocus
+              className="scenario-rename-input"
+              value={editDraft}
+              onChange={(e) => setEditDraft(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditingId(null); }}
+            />
+          ) : (
+            <button
+              key={s.id}
+              type="button"
+              draggable
+              className={`scenario-pill ${s.id === project.activeScenarioId ? 'active' : ''} ${dragIdx === idx ? 'dragging' : ''} ${overIdx === idx && dragIdx !== null && dragIdx !== idx ? 'drop-target' : ''}`}
+              title="左鍵切換｜雙擊重新命名｜右鍵複製/刪除/排序｜可滑鼠拖曳調整順序"
+              onClick={() => onSelectScenario(s.id)}
+              onDoubleClick={() => startRename(s)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setCtx({ x: Math.min(e.clientX, window.innerWidth - 196), y: Math.min(e.clientY, window.innerHeight - 260), id: s.id, idx });
+              }}
+              onDragStart={(e) => { setDragIdx(idx); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(idx)); }}
+              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (overIdx !== idx) setOverIdx(idx); }}
+              onDragLeave={() => { if (overIdx === idx) setOverIdx(null); }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragIdx !== null && dragIdx !== idx) onReorderScenarios(dragIdx, idx);
+                setDragIdx(null); setOverIdx(null);
+              }}
+              onDragEnd={() => { setDragIdx(null); setOverIdx(null); }}
+            >
+              {s.name}{s.result && !s.stale ? (project.assessmentMode === 'eac_only' ? ` (${s.result.eacFinal.toFixed(2)})` : ` (${s.result.grade})`) : ''}
+            </button>
+          )
+        ))}
+        <button type="button" className="scenario-pill" onClick={onAddScenario} title="以目前方案為基礎複製新增一個方案"><Plus size={14} />方案</button>
+        {project.scenarios.length >= 2 && <button type="button" className="scenario-pill" onClick={onOpenCompare}><ArrowLeftRight size={14} />比較</button>}
+      </nav>
+
+      <div className="top-actions">
+        <button type="button" onClick={onOpenExcelImport}><FileSpreadsheet size={15} />匯入 Excel</button>
+        <button type="button" onClick={onImportPasc}><FileUp size={15} />PASC</button>
+        <button type="button" className="btn-primary" onClick={onCalculate} disabled={calculating} title="重新計算（Ctrl+Enter）"><Calculator size={15} />{calculating ? '計算中…' : '計算'}</button>
+        <button type="button" onClick={onOpenExport}><Download size={15} />輸出報表</button>
+        <button type="button" className="btn-ghost" onClick={onToggleTheme} aria-label="切換亮暗主題">{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}</button>
+      </div>
+
+      {ctx && ctxScenario && (
+        <div className="ctx-menu" style={{ left: ctx.x, top: ctx.y }} role="menu" onClick={(e) => e.stopPropagation()}>
+          <button type="button" role="menuitem" onClick={() => startRename(ctxScenario)}><Pencil size={13} />重新命名</button>
+          <button type="button" role="menuitem" onClick={() => { onDuplicateScenario(ctxScenario.id); setCtx(null); }}><Copy size={13} />複製此方案</button>
+          <div className="ctx-divider" />
+          <button type="button" role="menuitem" onClick={() => { onSetScenarioRole(ctxScenario.id, 'baseline'); setCtx(null); }}>
+            {ctxScenario.role === 'baseline' ? '✓ ' : ''}設為基準方案（改善前）
+          </button>
+          <button type="button" role="menuitem" onClick={() => { onSetScenarioRole(ctxScenario.id, 'improved'); setCtx(null); }}>
+            {ctxScenario.role === 'improved' ? '✓ ' : ''}設為改善方案（送審版）
+          </button>
+          <button type="button" role="menuitem" onClick={() => { onSetScenarioRole(ctxScenario.id, 'option'); setCtx(null); }}>
+            {ctxScenario.role === 'option' ? '✓ ' : ''}設為比較選項
+          </button>
+          <div className="ctx-divider" />
+          <button type="button" role="menuitem" disabled={ctx.idx <= 0} onClick={() => { onReorderScenarios(ctx.idx, ctx.idx - 1); setCtx(null); }}><ArrowLeft size={13} />向左移動</button>
+          <button type="button" role="menuitem" disabled={ctx.idx >= project.scenarios.length - 1} onClick={() => { onReorderScenarios(ctx.idx, ctx.idx + 1); setCtx(null); }}><ArrowRight size={13} />向右移動</button>
+          <div className="ctx-divider" />
+          <button
+            type="button"
+            role="menuitem"
+            className="ctx-danger"
+            disabled={project.scenarios.length <= 1}
+            title={project.scenarios.length <= 1 ? '至少需保留 1 個方案' : '刪除此方案'}
+            onClick={() => { onDeleteScenario(ctxScenario.id); setCtx(null); }}
+          >
+            <Trash2 size={13} />刪除此方案
+          </button>
+        </div>
+      )}
+    </header>
+  );
+};
 
 export const LeftRail: React.FC<{
   project: Project; activeScenario: Scenario; activeSection: NavSection; collapsed: boolean;

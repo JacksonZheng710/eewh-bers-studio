@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, FileText, FolderOpen } from 'lucide-react';
 import { downloadReportBlob, exportReportsToFolder } from '../api';
 import type { Project, Scenario } from '../types';
@@ -13,6 +13,10 @@ export const ExportView: React.FC<{
   const [docxProfile, setDocxProfile] = useState<'ebers_application_official' | 'hvac_appendix_official' | 'studio_standard'>(
     project.assessmentMode === 'eac_only' ? 'hvac_appendix_official' : 'ebers_application_official',
   );
+  useEffect(() => {
+    setExcelProfile(project.assessmentMode === 'eac_only' ? 'eewh_2023_official' : 'ebers_official');
+    setDocxProfile(project.assessmentMode === 'eac_only' ? 'hvac_appendix_official' : 'ebers_application_official');
+  }, [project.assessmentMode]);
   const [customDocxPath, setCustomDocxPath] = useState('');
   const [customXlsxPath, setCustomXlsxPath] = useState('');
   const [busy, setBusy] = useState(false);

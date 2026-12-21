@@ -25,6 +25,20 @@ input[type="text"], input[type="number"], select, textarea { background: var(--c
 .scenario-bar, .segmented { display: inline-flex; align-items: center; gap: 3px; background: var(--color-muted); padding: 3px; border-radius: var(--radius-md); border: 1px solid var(--color-border); overflow-x: auto; }
 .scenario-pill, .segmented button { border: none; background: transparent; padding: 4px 10px; font-size: 12.5px; color: var(--color-muted-foreground); white-space: nowrap; }
 .scenario-pill.active, .segmented button.active { background: var(--color-card); color: var(--color-primary); box-shadow: var(--shadow-sm); font-weight: 600; }
+.scenario-pill[draggable="true"] { cursor: grab; position: relative; }
+.scenario-pill[draggable="true"]:active { cursor: grabbing; }
+.scenario-pill.dragging { opacity: 0.45; }
+.scenario-pill.drop-target { box-shadow: inset 3px 0 0 var(--color-primary); }
+.scenario-rename-input { width: 112px; min-height: 22px !important; padding: 1px 6px !important; font-size: 12.5px; border: 1px solid var(--color-primary) !important; background: var(--color-card) !important; }
+.mode-switch { display: inline-flex; align-items: center; gap: 2px; background: var(--color-muted); padding: 2px; border-radius: var(--radius-md); border: 1px solid var(--color-border-strong); flex-shrink: 0; }
+.mode-switch button { border: none; background: transparent; padding: 3px 9px; font-size: 12px; color: var(--color-muted-foreground); border-radius: calc(var(--radius-md) - 2px); white-space: nowrap; }
+.mode-switch button.active { background: var(--color-primary); color: var(--color-on-primary); font-weight: 600; box-shadow: var(--shadow-sm); }
+.ctx-menu { position: fixed; z-index: 200; min-width: 176px; background: var(--color-card); border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.ctx-menu button { width: 100%; border: none; background: transparent; justify-content: flex-start; padding: 6px 9px; font-size: 12.5px; border-radius: var(--radius-sm); }
+.ctx-menu button:hover:not(:disabled) { background: var(--color-muted); border: none; }
+.ctx-menu button.ctx-danger { color: var(--status-danger-fg); }
+.ctx-menu button.ctx-danger:hover:not(:disabled) { background: var(--status-danger-bg); }
+.ctx-divider { height: 1px; background: var(--color-border); margin: 3px 4px; }
 
 .shell-body { display: grid; grid-template-columns: 248px 1fr; min-height: 0; overflow: hidden; }
 .shell-body.rail-collapsed { grid-template-columns: 56px 1fr; }

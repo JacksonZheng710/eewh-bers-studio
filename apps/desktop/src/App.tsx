@@ -6,7 +6,7 @@ import { ExportView } from './components/ExportView';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { SchemaGrid } from './components/SchemaGrid';
 import { KpiStrip, LeftRail, TopBar } from './components/ShellChrome';
-import type { CatalogItem, ChillerUnit, FanUnit, FormulaProvenance, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, Scenario, ScenarioComparison, SpaceItem, VrfSystem } from './types';
+import type { AssessmentMode, CatalogItem, ChillerUnit, FanUnit, FormulaProvenance, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, Scenario, ScenarioComparison, SpaceItem, VrfSystem } from './types';
 
 type HvacTab = 'chillers' | 'fans' | 'pumps' | 'vrf' | 'individual' | 'techs';
 const uid = (p: string) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
@@ -81,6 +81,70 @@ export default function App() {
     notify(`已將「${c.model}」帶入目前方案。`);
   };
 
+  const handleSwitchMode = (mode: AssessmentMode) => {
+    if (project.assessmentMode === mode) return;
+    const nextRuleset: Project['rulesetId'] =
+      mode === 'eac_only'
+        ? (project.rulesetId === 'bersn_2024' || project.rulesetId === 'eberse_2024' ? 'eewh_2023_bc' : project.rulesetId)
+        : (project.rulesetId === 'eewh_2023_bc' ? 'eberse_2024' : project.rulesetId);
+    const updated: Project = {
+      ...project,
+      assessmentMode: mode,
+      rulesetId: nextRuleset,
+      scenarios: project.scenarios.map((s) => ({ ...s, stale: true })),
+    };
+    if (mode === 'eac_only' && (section === 'lighting' || section === 'envelope' || section === 'extras')) {
+      setSection('hvac');
+    }
+    setProject(updated);
+    runCalc(updated);
+    notify(mode === 'eac_only' ? '已切換為【綠建築空調 EAC / RS42】模式（照明與外殼資料仍保留）。' : '已切換為【完整建築能效 BERS】模式。');
+  };
+
+  const handleRenameScenario = (id: string, name: string) => {
+    setProject((p) => p ? { ...p, scenarios: p.scenarios.map((s) => s.id === id ? { ...s, name } : s) } : p);
+    notify(`已重新命名方案為「${name}」。`);
+  };
+
+  const handleDuplicateScenario = (id: string) => {
+    const idx = project.scenarios.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    const src = project.scenarios[idx];
+    const cl: Scenario = { ...JSON.parse(JSON.stringify(src)), id: uid('scn'), name: `${src.name} (複製)`, role: 'option', stale: true };
+    const next = [...project.scenarios];
+    next.splice(idx + 1, 0, cl);
+    setProject({ ...project, scenarios: next, activeScenarioId: cl.id });
+    setDrawer(null);
+    notify(`已複製「${src.name}」為「${cl.name}」。`);
+  };
+
+  const handleDeleteScenario = (id: string) => {
+    if (project.scenarios.length <= 1) { notify('至少需保留 1 個評估方案，無法刪除。'); return; }
+    const target = project.scenarios.find((s) => s.id === id);
+    const next = project.scenarios.filter((s) => s.id !== id);
+    const nextActive = project.activeScenarioId === id ? next[0].id : project.activeScenarioId;
+    const updated = { ...project, scenarios: next, activeScenarioId: nextActive };
+    setProject(updated);
+    setDrawer(null);
+    runCalc(updated);
+    notify(`已刪除方案「${target?.name || ''}」。`);
+  };
+
+  const handleReorderScenarios = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= project.scenarios.length || toIdx >= project.scenarios.length) return;
+    const next = [...project.scenarios];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    const updated = { ...project, scenarios: next };
+    setProject(updated);
+    runCalc(updated);
+    notify(`已調整「${moved.name}」排序。`);
+  };
+
+  const handleSetScenarioRole = (id: string, role: Scenario['role']) => {
+    setProject((p) => p ? { ...p, scenarios: p.scenarios.map((s) => s.id === id ? { ...s, role } : s) } : p);
+  };
+
   const diags = activeScn.result?.diagnostics || [];
   const drawerChiller = drawer?.kind === 'chiller' ? activeScn.hvac.chillers.find((x) => x.id === drawer.id) : undefined;
   const drawerVrf = drawer?.kind === 'vrf' ? activeScn.hvac.vrfSystems.find((x) => x.id === drawer.id) : undefined;
@@ -90,14 +154,20 @@ export default function App() {
       <TopBar
         project={project} theme={theme} calculating={calculating}
         onToggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
+        onSwitchMode={handleSwitchMode}
         onSelectScenario={(id) => { setProject({ ...project, activeScenarioId: id }); setDrawer(null); }}
-        onAddScenario={() => { const cl: Scenario = { ...JSON.parse(JSON.stringify(activeScn)), id: uid('scn'), name: `方案 ${project.scenarios.length + 1}`, role: 'option', stale: true }; setProject({ ...project, scenarios: [...project.scenarios, cl], activeScenarioId: cl.id }); notify(`已建立「${cl.name}」。`); }}
+        onAddScenario={() => { const cl: Scenario = { ...JSON.parse(JSON.stringify(activeScn)), id: uid('scn'), name: `方案 ${project.scenarios.length + 1}`, role: 'option', stale: true }; setProject({ ...project, scenarios: [...project.scenarios, cl], activeScenarioId: cl.id }); notify(`已建立「${cl.name}」（右鍵可改名/複製/刪除，可拖曳排序）。`); }}
+        onRenameScenario={handleRenameScenario}
+        onDuplicateScenario={handleDuplicateScenario}
+        onDeleteScenario={handleDeleteScenario}
+        onReorderScenarios={handleReorderScenarios}
+        onSetScenarioRole={handleSetScenarioRole}
         onOpenCompare={() => setSection('overview')} onOpenExcelImport={() => setShowExcel(true)}
         onImportPasc={importPasc} onCalculate={() => runCalc()} onOpenExport={() => setSection('export')}
       />
 
       <div className={`shell-body ${collapsed ? 'rail-collapsed' : ''}`}>
-        <LeftRail project={project} activeScenario={activeScn} activeSection={section} collapsed={collapsed} onSelectSection={(s) => { setSection(s); setDrawer(null); }} onToggleCollapse={() => setCollapsed((c) => !c)} onEnableFullBers={() => setPrj((p) => ({ ...p, assessmentMode: 'bers_full' }))} />
+        <LeftRail project={project} activeScenario={activeScn} activeSection={section} collapsed={collapsed} onSelectSection={(s) => { setSection(s); setDrawer(null); }} onToggleCollapse={() => setCollapsed((c) => !c)} onEnableFullBers={() => handleSwitchMode('bers_full')} />
 
         <div className="main-column">
           <KpiStrip project={project} scenario={activeScn} onInspectMetric={setProvModal} />
@@ -110,8 +180,8 @@ export default function App() {
                   <div className="card-header">
                     <h2 className="card-title">01 專案與法規設定</h2>
                     <div className="segmented">
-                      <button type="button" className={project.assessmentMode === 'eac_only' ? 'active' : ''} onClick={() => setPrj((p) => ({ ...p, assessmentMode: 'eac_only' }))}>僅算綠建築空調 EAC</button>
-                      <button type="button" className={project.assessmentMode === 'bers_full' ? 'active' : ''} onClick={() => setPrj((p) => ({ ...p, assessmentMode: 'bers_full' }))}>完整建築能效 BERS</button>
+                      <button type="button" className={project.assessmentMode === 'eac_only' ? 'active' : ''} onClick={() => handleSwitchMode('eac_only')}>僅算綠建築空調 EAC / RS42</button>
+                      <button type="button" className={project.assessmentMode === 'bers_full' ? 'active' : ''} onClick={() => handleSwitchMode('bers_full')}>完整建築能效 BERS</button>
                     </div>
                   </div>
                   <div className="form-grid">
