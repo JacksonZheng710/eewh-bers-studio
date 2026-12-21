@@ -344,7 +344,7 @@ def build_eewh_14sheet_xlsx(project: Project, scenario_id: str | None = None) ->
         ("透天住宅系統得分(RS版)", s_rsd, ["A1:I1"]),
         ("非透天集合住宅系統得分(RS版)", s_rsa, ["A1:I1"]),
         ("系統得分(GF版)", s_gf, ["A1:I1"]),
-    ])
+    ], official_bw=True)
 
 
 # ==============================================================================
@@ -462,7 +462,7 @@ def build_ebers_3sheet_xlsx(project: Project, scenario_id: str | None = None) ->
         ("綠建築計算表", s_gb, ["A1:I1", "A10:J10"]),
         ("建築能效計算表", s_bers, ["A1:E1"]),
         ("熱負荷 樓面積", s_area, ["A1:M1"]),
-    ])
+    ], official_bw=True)
 
 
 # ==============================================================================
@@ -487,24 +487,30 @@ def build_ebers_application_docx(project: Project, scenario_id: str | None = Non
     eui_5 = round(euig + (10 / 50) * (euimax - euig), 2)
     eui_6 = round(euig + (30 / 50) * (euimax - euig), 2)
 
+    def wp(text: str, *, bold: bool = False, size_hp: int = 22, align: str | None = None) -> str:
+        return _wp(text, bold=bold, size_hp=size_hp, align=align, official_bw=True)
+
+    def wtbl(headers: list[str], rows: list[list[str]]) -> str:
+        return _wtbl(headers, rows, official_bw=True)
+
     body: list[str] = [
         # --- Cover Page ---
-        _wp(m.projectName, bold=True, size_hp=38, align="center"),
-        _wp("既有建築專家診斷評估（E-BERSe）／建築能效評定書", bold=True, size_hp=30, color="047857", align="center"),
-        _wp(f"（適用制度：{rs['label']} ｜ 版次：{m.revisionLabel} ｜ 方案：{scn.name}）", size_hp=20, color="475569", align="center"),
+        wp(m.projectName, bold=True, size_hp=38, align="center"),
+        wp("既有建築專家診斷評估（E-BERSe）／建築能效評定書", bold=True, size_hp=32, align="center"),
+        wp(f"（適用制度：{rs['label']} ｜ 版次：{m.revisionLabel} ｜ 方案：{scn.name}）", size_hp=20, align="center"),
         _wtbl_official([
-            [("評定項目：", 1, "F1F5F9", True, "center"), (f"{chk(False)} 綠建築標章", 2, None, False, None), (f"{chk(False)} 候選綠建築證書", 2, None, False, None)],
-            [("能效項目：", 1, "F1F5F9", True, "center"), (f"{chk(is_cert)} 建築能效標示", 2, None, False, None), (f"{chk(not is_cert)} 候選建築能效證書", 2, None, False, None)],
-            [("評定結果：", 1, "F1F5F9", True, "center"), (f"{chk(res.score >= 50)} 合格（{res.gradeLabel}，{res.score:.1f} 分）", 2, "ECFDF5", True, None), (f"{chk(res.score < 50)} 不合格", 2, None, False, None)],
-            [("申請人：", 1, "F1F5F9", True, "center"), (m.applicant or "（請填寫申請單位名稱）", 4, None, False, None)],
-            [("評估人員／技師：", 1, "F1F5F9", True, "center"), (m.assessor or "（請填寫技師或建築師事務所）", 4, None, False, None)],
-            [("評定專業機構：", 1, "F1F5F9", True, "center"), ("財團法人台灣建築中心", 4, None, True, None)],
+            [("評定項目：", 1, None, True, "center"), (f"{chk(False)} 綠建築標章", 2, None, False, None), (f"{chk(False)} 候選綠建築證書", 2, None, False, None)],
+            [("能效項目：", 1, None, True, "center"), (f"{chk(is_cert)} 建築能效標示", 2, None, False, None), (f"{chk(not is_cert)} 候選建築能效證書", 2, None, False, None)],
+            [("評定結果：", 1, None, True, "center"), (f"{chk(res.score >= 50)} 合格（{res.gradeLabel}，{res.score:.1f} 分）", 2, None, True, None), (f"{chk(res.score < 50)} 不合格", 2, None, False, None)],
+            [("申請人：", 1, None, True, "center"), (m.applicant or "（請填寫申請單位名稱）", 4, None, False, None)],
+            [("評估人員／技師：", 1, None, True, "center"), (m.assessor or "（請填寫技師或建築師事務所）", 4, None, False, None)],
+            [("評定專業機構：", 1, None, True, "center"), ("財團法人台灣建築中心", 4, None, True, None)],
         ]),
         _wpage_break(),
 
         # --- Table of Contents ---
-        _wp("目　　錄", bold=True, size_hp=32, align="center"),
-        _wtbl(["章節代號", "評定書內容項目", "頁碼／備註"], [
+        wp("目　　錄", bold=True, size_hp=32, align="center"),
+        wtbl(["章節代號", "評定書內容項目", "頁碼／備註"], [
             ["A-1", "評定申請書", "A-1（自動填入）"],
             ["B-1", "評定報告總表", "B-1（自動填入）"],
             ["C-1", "評估資料總表（含一～三項計算）", "C-1（自動填入）"],
@@ -516,90 +522,90 @@ def build_ebers_application_docx(project: Project, scenario_id: str | None = Non
         _wpage_break(),
 
         # --- A-1 評定申請書 ---
-        _wp("A-1 綠建築標章暨建築能效評定申請書", bold=True, size_hp=28, color="047857"),
+        wp("A-1 綠建築標章暨建築能效評定申請書", bold=True, size_hp=28, align="center"),
         _wtbl_official([
-            [("申請類別", 1, "047857", True, "center"), (f"{chk(is_cert)} 建築能效標示　　{chk(not is_cert)} 候選建築能效證書　　{chk(prj.assessmentMode == 'eac_only')} 綠建築日常節能 EAC/RS42", 4, "ECFDF5", True, None)],
-            [("申請人（業主）", 1, "F1F5F9", True, "center"), ("單位名稱", 1, "F1F5F9", True, None), (m.applicant or "＿＿＿＿＿＿＿＿", 1, None, False, None), ("統一編號", 1, "F1F5F9", True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
-            [("設計／評估人", 1, "F1F5F9", True, "center"), ("建築師／技師", 1, "F1F5F9", True, None), (m.assessor or "＿＿＿＿＿＿＿＿", 1, None, False, None), ("開業／執業字號", 1, "F1F5F9", True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
-            [("建築物資料", 1, "F1F5F9", True, "center"), ("案件名稱", 1, "F1F5F9", True, None), (m.projectName, 3, None, True, None)],
-            [("建築物地址", 1, "F1F5F9", True, "center"), (m.address or "＿＿＿＿＿＿＿＿", 2, None, False, None), ("總樓地板面積", 1, "F1F5F9", True, None), (f"{res.totalFloorAreaM2:,.2f} m²", 1, None, False, None)],
-            [("建築物概要", 1, "F1F5F9", True, "center"), (m.buildingSummary or "（請填寫樓層構造概要）", 2, None, False, None), ("申請編號", 1, "F1F5F9", True, None), (m.applicationNo or "-", 1, None, False, None)],
+            [("申請類別", 1, None, True, "center"), (f"{chk(is_cert)} 建築能效標示　　{chk(not is_cert)} 候選建築能效證書　　{chk(prj.assessmentMode == 'eac_only')} 綠建築日常節能 EAC/RS42", 4, None, True, None)],
+            [("申請人（業主）", 1, None, True, "center"), ("單位名稱", 1, None, True, None), (m.applicant or "＿＿＿＿＿＿＿＿", 1, None, False, None), ("統一編號", 1, None, True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
+            [("設計／評估人", 1, None, True, "center"), ("建築師／技師", 1, None, True, None), (m.assessor or "＿＿＿＿＿＿＿＿", 1, None, False, None), ("開業／執業字號", 1, None, True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
+            [("建築物資料", 1, None, True, "center"), ("案件名稱", 1, None, True, None), (m.projectName, 3, None, True, None)],
+            [("建築物地址", 1, None, True, "center"), (m.address or "＿＿＿＿＿＿＿＿", 2, None, False, None), ("總樓地板面積", 1, None, True, None), (f"{res.totalFloorAreaM2:,.2f} m²", 1, None, False, None)],
+            [("建築物概要", 1, None, True, "center"), (m.buildingSummary or "（請填寫樓層構造概要）", 2, None, False, None), ("申請編號", 1, None, True, None), (m.applicationNo or "-", 1, None, False, None)],
         ]),
         _wpage_break(),
 
         # --- B-1 評定報告總表 ---
-        _wp("B-1 評定報告總表", bold=True, size_hp=28, color="047857"),
+        wp("B-1 評定報告總表", bold=True, size_hp=28, align="center"),
         _wtbl_official([
-            [("案件編號", 1, "F1F5F9", True, "center"), (m.applicationNo or "（收件編列）", 3, None, False, None)],
-            [("案件名稱", 1, "F1F5F9", True, "center"), (m.projectName, 3, None, True, None)],
-            [("申請人", 1, "F1F5F9", True, "center"), (m.applicant or "-", 1, None, False, None), ("設計／評估人", 1, "F1F5F9", True, "center"), (m.assessor or "-", 1, None, False, None)],
-            [("建築能效等級", 1, "F1F5F9", True, "center"), (f"{res.gradeLabel}（{res.score:.1f} 分）", 1, "ECFDF5", True, None), ("耗電／碳排密度", 1, "F1F5F9", True, "center"), (f"EUI*={res.euiStar:.2f} / CEI*={res.ceiStar:.2f}", 1, None, False, None)],
-            [("綠建築空調評估", 1, "F1F5F9", True, "center"), (f"EAC={res.eacFinal:.3f}（{'合格' if res.eacPass else '需改善'}）", 1, None, False, None), ("RS42 / 2026 RS3", 1, "F1F5F9", True, "center"), (f"RS42={res.rs42ByEac:.3f}/{res.rs42Max:.0f} ｜ RS3={res.rs3Bers2026:.2f}/{res.rs3Max:.0f}", 1, None, False, None)],
+            [("案件編號", 1, None, True, "center"), (m.applicationNo or "（收件編列）", 3, None, False, None)],
+            [("案件名稱", 1, None, True, "center"), (m.projectName, 3, None, True, None)],
+            [("申請人", 1, None, True, "center"), (m.applicant or "-", 1, None, False, None), ("設計／評估人", 1, None, True, "center"), (m.assessor or "-", 1, None, False, None)],
+            [("建築能效等級", 1, None, True, "center"), (f"{res.gradeLabel}（{res.score:.1f} 分）", 1, None, True, None), ("耗電／碳排密度", 1, None, True, "center"), (f"EUI*={res.euiStar:.2f} / CEI*={res.ceiStar:.2f}", 1, None, False, None)],
+            [("綠建築空調評估", 1, None, True, "center"), (f"EAC={res.eacFinal:.3f}（{'合格' if res.eacPass else '需改善'}）", 1, None, False, None), ("RS42 / 2026 RS3", 1, None, True, "center"), (f"RS42={res.rs42ByEac:.3f}/{res.rs42Max:.0f} ｜ RS3={res.rs3Bers2026:.2f}/{res.rs3Max:.0f}", 1, None, False, None)],
         ]),
         _wpage_break(),
 
         # --- C-1 評估資料總表 ---
-        _wp("C-1 建築能效評估資料總表", bold=True, size_hp=28, color="047857"),
+        wp("C-1 建築能效評估資料總表", bold=True, size_hp=28, align="center"),
         _wtbl_official([
-            [(f"一、{chk(not is_hw)} 一般非住宅建築　{chk(is_hw)} 內含中央熱水系統非住宅建築　建築能效評估結果", 4, "047857", True, None)],
-            [("建築物名稱", 1, "F1F5F9", True, None), (m.projectName, 3, None, False, None)],
-            [("建築物地址", 1, "F1F5F9", True, None), (m.address or "-", 3, None, False, None)],
-            [("建築物概要", 1, "F1F5F9", True, None), (m.buildingSummary or "-", 3, None, False, None)],
-            [("總樓地板面積 (m²)", 1, "F1F5F9", True, None), (f"{res.totalFloorAreaM2:,.2f} m²", 1, None, False, None), ("城鄉係數 UR", 1, "F1F5F9", True, None), (f"{m.ur:.2f}（{m.city}）", 1, None, False, None)],
-            [("評估分區面積 AFe (m²)", 1, "F1F5F9", True, None), (f"{res.evaluatedAreaM2:,.2f} m²", 1, None, False, None), ("電力排碳係數 β1", 1, "F1F5F9", True, None), (f"{m.beta1:.3f} kgCO2e/kWh", 1, None, False, None)],
-            [("空調面積 ACF (m²)", 1, "F1F5F9", True, None), (f"{res.acAreaM2:,.2f} m²", 1, None, False, None), ("電梯耗電比 EF", 1, "F1F5F9", True, None), (f"{m.elevatorEf:.3f}" if m.elevatorEf > 0 else "-", 1, None, False, None)],
-            [("空調總冷凍噸 (USRT)", 1, "F1F5F9", True, None), (f"{res.totalChillerUsrt:,.2f} USRT", 1, None, False, None), ("耗電量校正係數 CFe", 1, "F1F5F9", True, None), (f"{m.cfe:.2f}", 1, None, False, None)],
-            [("外殼節能效率 EEV", 1, "F1F5F9", True, None), (f"{res.eevFinal:.3f}（{res.eevModeUsed}）", 1, None, False, None), ("外殼最大空調效率 Es", 1, "F1F5F9", True, None), (f"{m.es:.2f}", 1, None, False, None)],
-            [("空調節能效率 EAC", 1, "F1F5F9", True, None), (f"{res.eacFinal:.3f}", 1, "ECFDF5", True, None), ("空調／照明／熱水權重", 1, "F1F5F9", True, None), (f"a={m.weightA:.2f}, b={m.weightB:.2f}, c={m.weightC:.2f}", 1, None, False, None)],
-            [("照明節能效率 EL", 1, "F1F5F9", True, None), (f"{res.elFinal:.3f}（LPD {res.averageLpd:.2f}/{res.baselineLpd:.2f}）", 1, "ECFDF5", True, None), ("再生能源優惠係數 γ", 1, "F1F5F9", True, None), (f"{scn.extras.renewableBonusFactor:.4f}", 1, None, False, None)],
-            [("簡易能效指標 SI*", 1, "F1F5F9", True, None), (f"{res.siStar:.4f}", 1, "ECFDF5", True, None), ("建築能效得分 SCORE", 1, "F1F5F9", True, None), (f"{res.score:.1f} 分（{res.gradeLabel}）", 1, "ECFDF5", True, None)],
-            [("耗電密度指標 EUI*", 1, "F1F5F9", True, None), (f"{res.euiStar:.2f} kWh/(m²·yr)", 1, "ECFDF5", True, None), ("碳排密度指標 CEI*", 1, "F1F5F9", True, None), (f"{res.ceiStar:.2f} kgCO2e/(m²·yr)", 1, "ECFDF5", True, None)],
+            [(f"一、{chk(not is_hw)} 一般非住宅建築　{chk(is_hw)} 內含中央熱水系統非住宅建築　建築能效評估結果", 4, None, True, None)],
+            [("建築物名稱", 1, None, True, None), (m.projectName, 3, None, False, None)],
+            [("建築物地址", 1, None, True, None), (m.address or "-", 3, None, False, None)],
+            [("建築物概要", 1, None, True, None), (m.buildingSummary or "-", 3, None, False, None)],
+            [("總樓地板面積 (m²)", 1, None, True, None), (f"{res.totalFloorAreaM2:,.2f} m²", 1, None, False, None), ("城鄉係數 UR", 1, None, True, None), (f"{m.ur:.2f}（{m.city}）", 1, None, False, None)],
+            [("評估分區面積 AFe (m²)", 1, None, True, None), (f"{res.evaluatedAreaM2:,.2f} m²", 1, None, False, None), ("電力排碳係數 β1", 1, None, True, None), (f"{m.beta1:.3f} kgCO2e/kWh", 1, None, False, None)],
+            [("空調面積 ACF (m²)", 1, None, True, None), (f"{res.acAreaM2:,.2f} m²", 1, None, False, None), ("電梯耗電比 EF", 1, None, True, None), (f"{m.elevatorEf:.3f}" if m.elevatorEf > 0 else "-", 1, None, False, None)],
+            [("空調總冷凍噸 (USRT)", 1, None, True, None), (f"{res.totalChillerUsrt:,.2f} USRT", 1, None, False, None), ("耗電量校正係數 CFe", 1, None, True, None), (f"{m.cfe:.2f}", 1, None, False, None)],
+            [("外殼節能效率 EEV", 1, None, True, None), (f"{res.eevFinal:.3f}（{res.eevModeUsed}）", 1, None, False, None), ("外殼最大空調效率 Es", 1, None, True, None), (f"{m.es:.2f}", 1, None, False, None)],
+            [("空調節能效率 EAC", 1, None, True, None), (f"{res.eacFinal:.3f}", 1, None, True, None), ("空調／照明／熱水權重", 1, None, True, None), (f"a={m.weightA:.2f}, b={m.weightB:.2f}, c={m.weightC:.2f}", 1, None, False, None)],
+            [("照明節能效率 EL", 1, None, True, None), (f"{res.elFinal:.3f}（LPD {res.averageLpd:.2f}/{res.baselineLpd:.2f}）", 1, None, True, None), ("再生能源優惠係數 γ", 1, None, True, None), (f"{scn.extras.renewableBonusFactor:.4f}", 1, None, False, None)],
+            [("簡易能效指標 SI*", 1, None, True, None), (f"{res.siStar:.4f}", 1, None, True, None), ("建築能效得分 SCORE", 1, None, True, None), (f"{res.score:.1f} 分（{res.gradeLabel}）", 1, None, True, None)],
+            [("耗電密度指標 EUI*", 1, None, True, None), (f"{res.euiStar:.2f} kWh/(m²·yr)", 1, None, True, None), ("碳排密度指標 CEI*", 1, None, True, None), (f"{res.ceiStar:.2f} kgCO2e/(m²·yr)", 1, None, True, None)],
         ]),
         _wtbl_official([
-            [("三、耗能分區面積與耗電密度計算", 4, "047857", True, None)],
-            [("評估分區面積 AFu / AFe", 1, "F1F5F9", True, None), ("Σi Afi", 1, None, False, None), (f"{res.evaluatedAreaM2:,.2f}", 1, None, True, "right"), ("m²", 1, None, False, None)],
-            [("空調耗電密度 AEUI", 1, "F1F5F9", True, None), ("Σi(AEUIi × Afi) / AFe", 1, None, False, None), (f"{res.aeui:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
-            [("照明耗電密度 LEUI", 1, "F1F5F9", True, None), ("Σi(LEUIi × Afi) / AFe", 1, None, False, None), (f"{res.leui:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
-            [("電器耗電密度 EEUI", 1, "F1F5F9", True, None), ("Σi(EEUIi × Afi) / AFe", 1, None, False, None), (f"{res.eeui:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
-            [("基準值 EUIn / EUIg / EUImax", 1, "F1F5F9", True, None), ("UR × [0.5 / 0.8 / 2.0 × Active + EEUI]", 1, None, False, None), (f"{euin:.2f} / {euig:.2f} / {euimax:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
+            [("三、耗能分區面積與耗電密度計算", 4, None, True, None)],
+            [("評估分區面積 AFu / AFe", 1, None, True, None), ("Σi Afi", 1, None, False, None), (f"{res.evaluatedAreaM2:,.2f}", 1, None, True, "right"), ("m²", 1, None, False, None)],
+            [("空調耗電密度 AEUI", 1, None, True, None), ("Σi(AEUIi × Afi) / AFe", 1, None, False, None), (f"{res.aeui:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
+            [("照明耗電密度 LEUI", 1, None, True, None), ("Σi(LEUIi × Afi) / AFe", 1, None, False, None), (f"{res.leui:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
+            [("電器耗電密度 EEUI", 1, None, True, None), ("Σi(EEUIi × Afi) / AFe", 1, None, False, None), (f"{res.eeui:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
+            [("基準值 EUIn / EUIg / EUImax", 1, None, True, None), ("UR × [0.5 / 0.8 / 2.0 × Active + EEUI]", 1, None, False, None), (f"{euin:.2f} / {euig:.2f} / {euimax:.2f}", 1, None, True, "right"), ("kWh/(m²·yr)", 1, None, False, None)],
         ]),
         _wpage_break(),
 
         # --- D-1 分級評估計分表 ---
-        _wp("D-1 建築能效分級評估計分表", bold=True, size_hp=28, color="047857"),
+        wp("D-1 建築能效分級評估計分表", bold=True, size_hp=28, align="center"),
         _wtbl_official([
-            [("勾選", 1, "047857", True, "center"), ("等級標示", 1, "047857", True, "center"), ("能效得分標示", 1, "047857", True, "center"), ("EUI 範圍判斷", 1, "047857", True, "center"), ("能效等級 EUI 基準值計算法（kWh/m²·yr）", 1, "047857", True, None)],
-            [(chk(res.grade == "1+"), 1, "ECFDF5" if res.grade == "1+" else None, True, "center"), ("1+ 級", 1, None, True, "center"), ("90 ~ 100", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn = {euin:.2f}", 1, None, False, None)],
-            [(chk(res.grade == "1"), 1, "ECFDF5" if res.grade == "1" else None, True, "center"), ("1 級", 1, None, True, "center"), ("80 ~ <90", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn + (10/40)×(EUIg - EUIn) = {eui_1:.2f}", 1, None, False, None)],
-            [(chk(res.grade == "2"), 1, "ECFDF5" if res.grade == "2" else None, True, "center"), ("2 級", 1, None, True, "center"), ("70 ~ <80", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn + (20/40)×(EUIg - EUIn) = {eui_2:.2f}", 1, None, False, None)],
-            [(chk(res.grade == "3"), 1, "ECFDF5" if res.grade == "3" else None, True, "center"), ("3 級", 1, None, True, "center"), ("60 ~ <70", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn + (30/40)×(EUIg - EUIn) = {eui_3:.2f}", 1, None, False, None)],
-            [(chk(res.grade == "4"), 1, "ECFDF5" if res.grade == "4" else None, True, "center"), ("4 級", 1, None, True, "center"), ("50 ~ <60", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIg = {euig:.2f}", 1, None, False, None)],
-            [(chk(res.grade == "5"), 1, "ECFDF5" if res.grade == "5" else None, True, "center"), ("5 級", 1, None, True, "center"), ("40 ~ <50", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIg + (10/50)×(EUImax - EUIg) = {eui_5:.2f}", 1, None, False, None)],
-            [(chk(res.grade == "6"), 1, "ECFDF5" if res.grade == "6" else None, True, "center"), ("6 級", 1, None, True, "center"), ("20 ~ <40", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIg + (30/50)×(EUImax - EUIg) = {eui_6:.2f}", 1, None, False, None)],
-            [(chk(res.grade == "7"), 1, "ECFDF5" if res.grade == "7" else None, True, "center"), ("7 級", 1, None, True, "center"), ("0 ~ <20", 1, None, False, "center"), (">", 1, None, False, "center"), (f"EUImax = {euimax:.2f}", 1, None, False, None)],
+            [("勾選", 1, None, True, "center"), ("等級標示", 1, None, True, "center"), ("能效得分標示", 1, None, True, "center"), ("EUI 範圍判斷", 1, None, True, "center"), ("能效等級 EUI 基準值計算法（kWh/m²·yr）", 1, None, True, None)],
+            [(chk(res.grade == "1+"), 1, None, True, "center"), ("1+ 級", 1, None, True, "center"), ("90 ~ 100", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn = {euin:.2f}", 1, None, False, None)],
+            [(chk(res.grade == "1"), 1, None, True, "center"), ("1 級", 1, None, True, "center"), ("80 ~ <90", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn + (10/40)×(EUIg - EUIn) = {eui_1:.2f}", 1, None, False, None)],
+            [(chk(res.grade == "2"), 1, None, True, "center"), ("2 級", 1, None, True, "center"), ("70 ~ <80", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn + (20/40)×(EUIg - EUIn) = {eui_2:.2f}", 1, None, False, None)],
+            [(chk(res.grade == "3"), 1, None, True, "center"), ("3 級", 1, None, True, "center"), ("60 ~ <70", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIn + (30/40)×(EUIg - EUIn) = {eui_3:.2f}", 1, None, False, None)],
+            [(chk(res.grade == "4"), 1, None, True, "center"), ("4 級", 1, None, True, "center"), ("50 ~ <60", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIg = {euig:.2f}", 1, None, False, None)],
+            [(chk(res.grade == "5"), 1, None, True, "center"), ("5 級", 1, None, True, "center"), ("40 ~ <50", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIg + (10/50)×(EUImax - EUIg) = {eui_5:.2f}", 1, None, False, None)],
+            [(chk(res.grade == "6"), 1, None, True, "center"), ("6 級", 1, None, True, "center"), ("20 ~ <40", 1, None, False, "center"), ("≤", 1, None, False, "center"), (f"EUIg + (30/50)×(EUImax - EUIg) = {eui_6:.2f}", 1, None, False, None)],
+            [(chk(res.grade == "7"), 1, None, True, "center"), ("7 級", 1, None, True, "center"), ("0 ~ <20", 1, None, False, "center"), (">", 1, None, False, "center"), (f"EUImax = {euimax:.2f}", 1, None, False, None)],
         ]),
-        _wp(f"本案評定結論：SCORE = {res.score:.1f} 分，EUI* = {res.euiStar:.2f} kWh/(m²·yr)，核定為【{res.gradeLabel}】。", bold=True, size_hp=22, color="047857"),
+        wp(f"本案評定結論：SCORE = {res.score:.1f} 分，EUI* = {res.euiStar:.2f} kWh/(m²·yr)，核定為【{res.gradeLabel}】。", bold=True, size_hp=22),
         _wpage_break(),
 
         # --- E-1 聯絡人資料表 & F-1/G-1 附件佔位區 ---
-        _wp("E-1 聯絡人資料表", bold=True, size_hp=28, color="047857"),
+        wp("E-1 聯絡人資料表", bold=True, size_hp=28, align="center"),
         _wtbl_official([
-            [("建物名稱", 1, "F1F5F9", True, None), (m.projectName, 2, None, True, None)],
-            [("申請人／業主", 1, "F1F5F9", True, None), ("單位名稱", 1, "F1F5F9", True, None), (m.applicant or "＿＿＿＿＿＿＿＿", 1, None, False, None)],
-            [("申請人／業主", 1, "F1F5F9", True, None), ("承辦人／電話", 1, "F1F5F9", True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
-            [("設計／委任技師", 1, "F1F5F9", True, None), ("事務所／技師", 1, "F1F5F9", True, None), (m.assessor or "＿＿＿＿＿＿＿＿", 1, None, False, None)],
-            [("設計／委任技師", 1, "F1F5F9", True, None), ("聯絡電話／信箱", 1, "F1F5F9", True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
+            [("建物名稱", 1, None, True, None), (m.projectName, 2, None, True, None)],
+            [("申請人／業主", 1, None, True, None), ("單位名稱", 1, None, True, None), (m.applicant or "＿＿＿＿＿＿＿＿", 1, None, False, None)],
+            [("申請人／業主", 1, None, True, None), ("承辦人／電話", 1, None, True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
+            [("設計／委任技師", 1, None, True, None), ("事務所／技師", 1, None, True, None), (m.assessor or "＿＿＿＿＿＿＿＿", 1, None, False, None)],
+            [("設計／委任技師", 1, None, True, None), ("聯絡電話／信箱", 1, None, True, None), ("＿＿＿＿＿＿＿＿", 1, None, False, None)],
         ]),
-        _wp("F-1 切結書、委託書及建築執照影本（請於 Word 蓋印補貼）", bold=True, size_hp=26, color="047857"),
-        _wp("本人切結本申請評定案內書圖資料及證明均無偽造及不實文件，如有不實願負一切法律責任。簽章：＿＿＿＿＿＿＿＿　中華民國　年　月　日", size_hp=20),
-        _wp("G-1 基本圖說與現場佐證照片（請於 Word 貼附）", bold=True, size_hp=26, color="047857"),
-        _wtbl(["附件項目", "建議檢附內容（預留插圖區）"], [
+        wp("F-1 切結書、委託書及建築執照影本（請於 Word 蓋印補貼）", bold=True, size_hp=26),
+        wp("本人切結本申請評定案內書圖資料及證明均無偽造及不實文件，如有不實願負一切法律責任。簽章：＿＿＿＿＿＿＿＿　中華民國　年　月　日", size_hp=20),
+        wp("G-1 基本圖說與現場佐證照片（請於 Word 貼附）", bold=True, size_hp=26),
+        wtbl(["附件項目", "建議檢附內容（預留插圖區）"], [
             ["建築兩向立面外觀照片", "請貼附正立面與側立面現況照片"],
             ["各樓層平面與分區圖", "請標示評估分區、免評估分區與空調範圍"],
             ["空調主機／風機／水泵／燈具銘牌照", "請貼附設備銘牌查驗照片與節能標章影本"],
         ]),
     ]
-    return _pack_docx(body)
+    return _pack_docx(body, official_bw=True)
 
 
 # ==============================================================================
@@ -636,10 +642,16 @@ def build_hvac_appendix_docx(project: Project, scenario_id: str | None = None) -
         ar = sel.areaRatio if en else 0.0
         tech_rows.append([rule.code, rule.label, f"{alpha:.2f}", f"{ar:.2f}", f"{alpha * ar:.3f}", rule.evidence_hint])
 
+    def wp(text: str, *, bold: bool = False, size_hp: int = 22, align: str | None = None) -> str:
+        return _wp(text, bold=bold, size_hp=size_hp, align=align, official_bw=True)
+
+    def wtbl(headers: list[str], rows: list[list[str]]) -> str:
+        return _wtbl(headers, rows, official_bw=True)
+
     body: list[str] = [
-        _wp("附錄、中央空調系統節能計算書（EEWH-2023 / E-BERSe）", bold=True, size_hp=32, color="047857", align="center"),
-        _wp(f"案件名稱：{m.projectName} ｜ 方案：{scn.name} ｜ 版次：{m.revisionLabel}", size_hp=20, align="center"),
-        _wtbl(["章節", "計算書目錄"], [
+        wp("附錄、中央空調系統節能計算書（EEWH-2023 / E-BERSe）", bold=True, size_hp=32, align="center"),
+        wp(f"案件名稱：{m.projectName} ｜ 方案：{scn.name} ｜ 版次：{m.revisionLabel}", size_hp=20, align="center"),
+        wtbl(["章節", "計算書目錄"], [
             ["1、空調設備規格表", "熱源系統（COP / Ps）、送風系統（Pf）、送水系統（Pp）、冷卻水塔（Pt）、VRF 與個別空調"],
             ["2、中央空調系統節能計算表", "Acs / HSC、主機/風機/水泵效率比、PR 功率比、EAC1 / EAC2 / 加權 EAC、RS42 / Ren2 / 2026 RS3"],
             ["3、中央空調節能技術簡易評估表", "表 2-4.8 節能技術採用率 r 與優惠係數 Rm"],
@@ -648,17 +660,17 @@ def build_hvac_appendix_docx(project: Project, scenario_id: str | None = None) -
         ]),
         _wpage_break(),
 
-        _wp("1. 空調設備規格表", bold=True, size_hp=26, color="047857"),
-        _wp("1.1 中央空調主機性能係數 COP 與熱源系統（Ps）", bold=True, size_hp=22),
-        _wtbl(["主機編號", "台數", "單台製冷容量(kW)", "輸入功率小計(kW)", "實測 COPi", "基準 COPci"], ch_rows),
-        _wp("1.2 送風系統（Pf / PFci）", bold=True, size_hp=22),
-        _wtbl(["設備編號", "型式", "台數", "風量(CMM)", "設計功率 PFi(kW)", "基準功率 PFci(kW)"], fan_rows),
-        _wp("1.3 送水系統（Pp / PPci）", bold=True, size_hp=22),
-        _wtbl(["設備編號", "用途", "台數", "流量(LPM)", "設計功率 PPi(kW)", "基準功率 PPci(kW)"], pmp_rows),
+        wp("1. 空調設備規格表", bold=True, size_hp=26),
+        wp("1.1 中央空調主機性能係數 COP 與熱源系統（Ps）", bold=True, size_hp=22),
+        wtbl(["主機編號", "台數", "單台製冷容量(kW)", "輸入功率小計(kW)", "實測 COPi", "基準 COPci"], ch_rows),
+        wp("1.2 送風系統（Pf / PFci）", bold=True, size_hp=22),
+        wtbl(["設備編號", "型式", "台數", "風量(CMM)", "設計功率 PFi(kW)", "基準功率 PFci(kW)"], fan_rows),
+        wp("1.3 送水系統（Pp / PPci）", bold=True, size_hp=22),
+        wtbl(["設備編號", "用途", "台數", "流量(LPM)", "設計功率 PPi(kW)", "基準功率 PPci(kW)"], pmp_rows),
         _wpage_break(),
 
-        _wp("2. 中央空調與個別空調系統節能計算表", bold=True, size_hp=26, color="047857"),
-        _wtbl(["評估項目", "系統節能計算式與代入結果", "檢附佐證圖說頁碼"], [
+        wp("2. 中央空調與個別空調系統節能計算表", bold=True, size_hp=26),
+        wtbl(["評估項目", "系統節能計算式與代入結果", "檢附佐證圖說頁碼"], [
             ["冰水主機設計面積 Acs", f"AFc1 = {c_area:,.2f} m²，ΣHCi = {res.totalChillerUsrt:,.2f} USRT → Acs = {res.acsM2PerUsrt if res.acsM2PerUsrt is not None else '-'} m²/USRT", ""],
             ["主機容量合理性 HSC", f"Q_design = {design_kw:,.1f} kW → HSC = {res.hscRatio if res.hscRatio is not None else '-'}（上限 ≤ {res.hscLimit:.2f}）", ""],
             ["中央冰水系統 EAC1", f"主機比={res.eacChillerRatio or '-'}、風機比={res.eacFanRatio or '-'}、水泵比={res.eacPumpRatio or '-'}、Rm={res.eacRmCredit:.3f} → EAC1 = {res.eacCentral if res.eacCentral is not None else '-'}", ""],
@@ -669,21 +681,21 @@ def build_hvac_appendix_docx(project: Project, scenario_id: str | None = None) -
         ]),
         _wpage_break(),
 
-        _wp("3. 表 2-4.8 中央空調節能技術簡易評估表", bold=True, size_hp=26, color="047857"),
-        _wtbl(["代碼", "空調節能技術項目", "效率 α", "採用率 r", "優惠 α×r", "要求條件及送審設計圖說"], tech_rows),
-        _wp(f"表 2-4.8 空調節能技術優惠總計：Rm = {res.eacRmCredit:.3f}（上限 0.50）", bold=True, size_hp=22, color="047857"),
+        wp("3. 表 2-4.8 中央空調節能技術簡易評估表", bold=True, size_hp=26),
+        wtbl(["代碼", "空調節能技術項目", "效率 α", "採用率 r", "優惠 α×r", "要求條件及送審設計圖說"], tech_rows),
+        wp(f"表 2-4.8 空調節能技術優惠總計：Rm = {res.eacRmCredit:.3f}（上限 0.50）", bold=True, size_hp=22),
 
-        _wp("4. 空調節能技術優惠計算申請表暨技師簽證欄", bold=True, size_hp=26, color="047857"),
-        _wtbl(["簽證項目", "填寫內容"], [
+        wp("4. 空調節能技術優惠計算申請表暨技師簽證欄", bold=True, size_hp=26),
+        wtbl(["簽證項目", "填寫內容"], [
             ["申請單位／案件名稱", f"{m.applicant or '-'} ／ {m.projectName}"],
             ["設計／簽證技師事務所", m.assessor or "＿＿＿＿＿＿＿＿＿＿＿＿"],
             ["冷凍空調技師簽證圖記與日期", "（簽證用印處）　　中華民國　　年　　月　　日"],
         ]),
 
-        _wp("5. 照明（EL）、外殼（EEV）與建築能效計算明細", bold=True, size_hp=26, color="047857"),
-        _wtbl(["指標", "計算結果", "代入過程與法規依據"], [[p.label, f"{p.value} {p.unit}".strip(), f"{p.substituted}（{p.citation}）"] for p in res.provenance]),
+        wp("5. 照明（EL）、外殼（EEV）與建築能效計算明細", bold=True, size_hp=26),
+        wtbl(["指標", "計算結果", "代入過程與法規依據"], [[p.label, f"{p.value} {p.unit}".strip(), f"{p.substituted}（{p.citation}）"] for p in res.provenance]),
     ]
-    return _pack_docx(body)
+    return _pack_docx(body, official_bw=True)
 
 
 # ==============================================================================

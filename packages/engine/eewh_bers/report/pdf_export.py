@@ -10,6 +10,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from eewh_bers.calc.bers import calculate_all_scenarios, compare_scenarios
@@ -18,12 +19,28 @@ from eewh_bers.rulesets.registry import get_ruleset
 
 _FONT_READY = False
 _FONT_NAME = "MSung-Light"
+_BIAUKAI_CANDIDATES = [
+    Path(r"C:\Windows\Fonts\kaiu.ttf"),
+    Path("/System/Library/Fonts/Supplemental/BiauKai.ttf"),
+    Path("/System/Library/Fonts/Supplemental/BiauKaiTC.ttf"),
+    Path("/Library/Fonts/BiauKai.ttf"),
+]
 
 
 def _ensure_font() -> str:
-    global _FONT_READY
+    global _FONT_READY, _FONT_NAME
     if not _FONT_READY:
-        pdfmetrics.registerFont(UnicodeCIDFont(_FONT_NAME))
+        for cand in _BIAUKAI_CANDIDATES:
+            if cand.exists():
+                try:
+                    pdfmetrics.registerFont(TTFont("BiauKai", str(cand)))
+                    _FONT_NAME = "BiauKai"
+                    _FONT_READY = True
+                    return _FONT_NAME
+                except Exception:
+                    pass
+        pdfmetrics.registerFont(UnicodeCIDFont("MSung-Light"))
+        _FONT_NAME = "MSung-Light"
         _FONT_READY = True
     return _FONT_NAME
 
@@ -37,17 +54,17 @@ def build_pdf_bytes(project: Project, scenario_id: str | None = None) -> bytes:
     rs = get_ruleset(prj.rulesetId)
 
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=15 * mm, bottomMargin=15 * mm)
-    st_title = ParagraphStyle("T", fontName=fn, fontSize=15, leading=20, textColor=colors.HexColor("#0F172A"))
-    st_h2 = ParagraphStyle("H", fontName=fn, fontSize=11.5, leading=15, textColor=colors.HexColor("#047857"), spaceBefore=8, spaceAfter=4)
-    st_body = ParagraphStyle("B", fontName=fn, fontSize=9, leading=13, textColor=colors.HexColor("#0F172A"))
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=20 * mm, bottomMargin=20 * mm)
+    st_title = ParagraphStyle("T", fontName=fn, fontSize=16, leading=22, textColor=colors.black)
+    st_h2 = ParagraphStyle("H", fontName=fn, fontSize=12, leading=16, textColor=colors.black, spaceBefore=8, spaceAfter=4)
+    st_body = ParagraphStyle("B", fontName=fn, fontSize=10, leading=14, textColor=colors.black)
     tbl_style = TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#047857")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+        ("TEXTCOLOR", (0, 0), (-1, -1), colors.black),
         ("FONTNAME", (0, 0), (-1, -1), fn),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+        ("FONTSIZE", (0, 0), (-1, -1), 9.5),
+        ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
+        ("LINEBELOW", (0, 0), (-1, 0), 1.2, colors.black),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
@@ -79,7 +96,7 @@ def build_pdf_bytes(project: Project, scenario_id: str | None = None) -> bytes:
             ["耗電密度 EUI* / TEUI", f"{res.euiStar:.2f} / {res.teui:.2f} kWh/(m²·yr)", f"EUIn={res.euin:.1f} / EUIg={res.euig:.1f}"],
             ["碳排密度指標 CEI*", f"{res.ceiStar:.2f} kgCO2e/(m²·yr)", f"排碳係數 β1 = {prj.meta.beta1}"],
             ["評估面積 AFe / 空調面積", f"{res.evaluatedAreaM2:,.1f} / {res.acAreaM2:,.1f} m²", f"總樓地板面積 {res.totalFloorAreaM2:,.1f} m²"],
-        ], [52 * mm, 56 * mm, 72 * mm]),
+        ], [50 * mm, 52 * mm, 68 * mm]),
     ]
 
     if prj.assessmentMode == "bers_full":
@@ -97,7 +114,7 @@ def build_pdf_bytes(project: Project, scenario_id: str | None = None) -> bytes:
         ]
         story.extend([
             Paragraph("二、建築能效分級評估計分表（對齊官方 D-1 格式）", st_h2),
-            mk_table(grade_rows, [16 * mm, 24 * mm, 35 * mm, 105 * mm]),
+            mk_table(grade_rows, [16 * mm, 24 * mm, 35 * mm, 95 * mm]),
         ])
 
     if len(prj.scenarios) >= 2:
@@ -105,21 +122,21 @@ def build_pdf_bytes(project: Project, scenario_id: str | None = None) -> bytes:
         diff = compare_scenarios(other, scn) if scn.id != other.id else compare_scenarios(prj.scenarios[0], prj.scenarios[1])
         if diff.get("ready"):
             story.extend([
-                Paragraph(f"二、多方案改善效益對照（{diff['baseName']} → {diff['targetName']}）", st_h2),
+                Paragraph(f"三、多方案改善效益對照（{diff['baseName']} → {diff['targetName']}）", st_h2),
                 mk_table([
                     ["項目", "改善成果"],
                     ["等級與得分變化", f"{diff['baseGrade']} 級 → {diff['targetGrade']} 級（SCORE {diff['scoreDelta']:+.1f} 分）"],
                     ["EAC / EL 變化", f"EAC {diff['eacDelta']:+.3f} ｜ EL {diff['elDelta']:+.3f}"],
                     ["EUI* 變化與節能率", f"{diff['euiDelta']:+.2f} kWh/(m²·yr)（整體節能率 {diff['energySavingPct']:.1f}%）"],
                     ["預估年節電／減碳量", f"{diff['annualKwhSaved']:,.0f} kWh/yr ｜ {diff['annualCo2SavedKg']:,.0f} kgCO2e/yr"],
-                ], [55 * mm, 125 * mm]),
+                ], [50 * mm, 120 * mm]),
             ])
 
     story.extend([
-        Paragraph("三、公式來源與代入驗算明細", st_h2),
+        Paragraph("四、公式來源與代入驗算明細", st_h2),
         mk_table(
             [["指標", "結果", "計算代入與依據"]] + [[p.label, f"{p.value} {p.unit}".strip(), f"{p.substituted}（{p.citation}）"] for p in res.provenance],
-            [44 * mm, 28 * mm, 108 * mm],
+            [42 * mm, 28 * mm, 100 * mm],
             wrap_last=True,
         ),
     ])

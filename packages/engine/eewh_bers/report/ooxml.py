@@ -72,6 +72,41 @@ _XLSX_STYLES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>"""
 
+# Official Taiwan submission style: pure black & white, 標楷體 (DFKai-SB), zero colored fills, crisp black borders
+_XLSX_STYLES_OFFICIAL = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="4">
+    <font><sz val="11"/><color rgb="FF000000"/><name val="標楷體"/></font>
+    <font><b/><sz val="11"/><color rgb="FF000000"/><name val="標楷體"/></font>
+    <font><b/><sz val="11"/><color rgb="FF000000"/><name val="標楷體"/></font>
+    <font><b/><sz val="14"/><color rgb="FF000000"/><name val="標楷體"/></font>
+  </fonts>
+  <fills count="2">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FF000000"/></left>
+      <right style="thin"><color rgb="FF000000"/></right>
+      <top style="thin"><color rgb="FF000000"/></top>
+      <bottom style="thin"><color rgb="FF000000"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="6">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>"""
+
 
 def _render_xlsx_sheet(rows: list[tuple[int, int, list[Any]]], merges: list[str] | None = None) -> bytes:
     """Render rows of (row_index, style_id, values) into SpreadsheetML worksheet XML."""
@@ -106,7 +141,11 @@ def _render_xlsx_sheet(rows: list[tuple[int, int, list[Any]]], merges: list[str]
     return "".join(parts).encode("utf-8")
 
 
-def _package_xlsx(sheets: list[tuple[str, list[tuple[int, int, list[Any]]]] | tuple[str, list[tuple[int, int, list[Any]]], list[str]]]) -> bytes:
+def _package_xlsx(
+    sheets: list[tuple[str, list[tuple[int, int, list[Any]]]] | tuple[str, list[tuple[int, int, list[Any]]], list[str]]],
+    *,
+    official_bw: bool = False,
+) -> bytes:
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         overrides = "".join(
@@ -147,7 +186,7 @@ def _package_xlsx(sheets: list[tuple[str, list[tuple[int, int, list[Any]]]] | tu
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rel_tags}</Relationships>',
         )
-        zf.writestr("xl/styles.xml", _XLSX_STYLES)
+        zf.writestr("xl/styles.xml", _XLSX_STYLES_OFFICIAL if official_bw else _XLSX_STYLES)
         for i, s in enumerate(sheets, start=1):
             rows = s[1]
             merges = s[2] if len(s) > 2 else None
@@ -365,12 +404,26 @@ def build_excel_bytes(
 # ==============================================================================
 # Direct WordprocessingML (.docx) Builder (~300x faster than python-docx O(R^2) tables)
 # ==============================================================================
-def _wp(text: str, *, bold: bool = False, size_hp: int = 21, color: str = "0F172A", align: str | None = None) -> str:
+def _wp(
+    text: str,
+    *,
+    bold: bool = False,
+    size_hp: int = 21,
+    color: str = "0F172A",
+    align: str | None = None,
+    official_bw: bool = False,
+) -> str:
     b = "<w:b/>" if bold else ""
     ppr = f'<w:pPr><w:jc w:val="{align}"/></w:pPr>' if align else ""
+    if official_bw:
+        fonts = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="標楷體" w:cs="Times New Roman"/>'
+        fg = "000000"
+    else:
+        fonts = '<w:rFonts w:ascii="Microsoft JhengHei" w:eastAsia="Microsoft JhengHei"/>'
+        fg = color
     return (
-        f'<w:p>{ppr}<w:r><w:rPr><w:rFonts w:ascii="Microsoft JhengHei" w:eastAsia="Microsoft JhengHei"/>'
-        f'{b}<w:color w:val="{color}"/><w:sz w:val="{size_hp}"/></w:rPr>'
+        f'<w:p>{ppr}<w:r><w:rPr>{fonts}'
+        f'{b}<w:color w:val="{fg}"/><w:sz w:val="{size_hp}"/><w:szCs w:val="{size_hp}"/></w:rPr>'
         f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>'
     )
 
@@ -379,13 +432,20 @@ def _wpage_break() -> str:
     return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
 
 
-def _wtbl_official(rows: list[list[tuple[str, int, str | None, bool, str | None]]], *, width_dxa: int = 9800) -> str:
-    """Official Word table with gridSpan, shading, bold, and alignment per cell: (text, span, fill_hex, bold, align)."""
+def _wtbl_official(
+    rows: list[list[tuple[str, int, str | None, bool, str | None]]],
+    *,
+    width_dxa: int = 9638,
+    official_bw: bool = True,
+) -> str:
+    """Official Word table with gridSpan, alignment, crisp black borders, and zero colored fills in official_bw mode."""
+    border_c = "000000" if official_bw else "334155"
+    inner_c = "000000" if official_bw else "94A3B8"
     out = [
         f'<w:tbl><w:tblPr><w:tblW w:w="{width_dxa}" w:type="dxa"/><w:tblBorders>'
-        '<w:top w:val="single" w:sz="6" w:color="334155"/><w:bottom w:val="single" w:sz="6" w:color="334155"/>'
-        '<w:left w:val="single" w:sz="6" w:color="334155"/><w:right w:val="single" w:sz="6" w:color="334155"/>'
-        '<w:insideH w:val="single" w:sz="4" w:color="94A3B8"/><w:insideV w:val="single" w:sz="4" w:color="94A3B8"/>'
+        f'<w:top w:val="single" w:sz="6" w:color="{border_c}"/><w:bottom w:val="single" w:sz="6" w:color="{border_c}"/>'
+        f'<w:left w:val="single" w:sz="6" w:color="{border_c}"/><w:right w:val="single" w:sz="6" w:color="{border_c}"/>'
+        f'<w:insideH w:val="single" w:sz="4" w:color="{inner_c}"/><w:insideV w:val="single" w:sz="4" w:color="{inner_c}"/>'
         "</w:tblBorders></w:tblPr>"
     ]
     ap = out.append
@@ -395,22 +455,24 @@ def _wtbl_official(rows: list[list[tuple[str, int, str | None, bool, str | None]
             tcpr = []
             if span > 1:
                 tcpr.append(f'<w:gridSpan w:val="{span}"/>')
-            if fill:
+            if fill and not official_bw:
                 tcpr.append(f'<w:shd w:val="clear" w:fill="{fill}"/>')
             tcpr_xml = f"<w:tcPr>{''.join(tcpr)}</w:tcPr>" if tcpr else ""
-            fg = "FFFFFF" if fill == "047857" else "0F172A"
-            ap(f"<w:tc>{tcpr_xml}{_wp(str(text), bold=bold, size_hp=19, color=fg, align=align)}</w:tc>")
+            fg = "000000" if official_bw else ("FFFFFF" if fill == "047857" else "0F172A")
+            ap(f"<w:tc>{tcpr_xml}{_wp(str(text), bold=bold, size_hp=20, color=fg, align=align, official_bw=official_bw)}</w:tc>")
         ap("</w:tr>")
     ap("</w:tbl><w:p/>")
     return "".join(out)
 
 
-def _pack_docx(body: list[str]) -> bytes:
+def _pack_docx(body: list[str], *, official_bw: bool = False) -> bytes:
+    # Official TABC Word templates use 20mm margins (1134 dxa) on A4
+    mar = "1134" if official_bw else "1080"
     doc_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
         + "".join(body)
-        + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>'
+        + f'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="{mar}" w:right="{mar}" w:bottom="{mar}" w:left="{mar}"/></w:sectPr>'
         "</w:body></w:document>"
     ).encode("utf-8")
     buf = BytesIO()
@@ -435,22 +497,26 @@ def _pack_docx(body: list[str]) -> bytes:
     return buf.getvalue()
 
 
-def _wtbl(headers: list[str], rows: list[list[str]]) -> str:
+def _wtbl(headers: list[str], rows: list[list[str]], *, official_bw: bool = False) -> str:
+    bc = "000000" if official_bw else "CBD5E1"
     out = [
-        '<w:tbl><w:tblPr><w:tblW w:w="9500" w:type="dxa"/><w:tblBorders>'
-        '<w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/>'
-        '<w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/>'
-        '<w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/><w:insideV w:val="single" w:sz="4" w:color="CBD5E1"/>'
+        f'<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/><w:tblBorders>'
+        f'<w:top w:val="single" w:sz="6" w:color="{bc}"/><w:bottom w:val="single" w:sz="6" w:color="{bc}"/>'
+        f'<w:left w:val="single" w:sz="6" w:color="{bc}"/><w:right w:val="single" w:sz="6" w:color="{bc}"/>'
+        f'<w:insideH w:val="single" w:sz="4" w:color="{bc}"/><w:insideV w:val="single" w:sz="4" w:color="{bc}"/>'
         "</w:tblBorders></w:tblPr><w:tr>"
     ]
     ap = out.append
     for h in headers:
-        ap(f'<w:tc><w:tcPr><w:shd w:val="clear" w:fill="047857"/></w:tcPr>{_wp(str(h), bold=True, size_hp=19, color="FFFFFF")}</w:tc>')
+        if official_bw:
+            ap(f'<w:tc>{_wp(str(h), bold=True, size_hp=20, align="center", official_bw=True)}</w:tc>')
+        else:
+            ap(f'<w:tc><w:tcPr><w:shd w:val="clear" w:fill="047857"/></w:tcPr>{_wp(str(h), bold=True, size_hp=19, color="FFFFFF")}</w:tc>')
     ap("</w:tr>")
     for row in rows:
         ap("<w:tr>")
         for cell in row:
-            ap(f'<w:tc>{_wp(str(cell), size_hp=19)}</w:tc>')
+            ap(f'<w:tc>{_wp(str(cell), size_hp=20 if official_bw else 19, official_bw=official_bw)}</w:tc>')
         ap("</w:tr>")
     ap("</w:tbl><w:p/>")
     return "".join(out)

@@ -373,6 +373,34 @@ class EngineRegressionTests(unittest.TestCase):
             self.assertEqual(wb_out.active["B1"].value, f"{res.score:.1f}")
             wb_out.close()
 
+    def test_official_style_fidelity_bw_and_biaukai(self) -> None:
+        """Verify official Word & Excel templates enforce pure B&W (0 colored fills) + 標楷體/Times New Roman."""
+        import zipfile
+
+        prj = calculate_all_scenarios(create_demo_project())
+        scn_id = prj.scenarios[1].id
+
+        # 1. Both official Word templates: 0 colored <w:shd>, 標楷體 + Times New Roman, 20mm margins (1134 dxa)
+        for prof in ("ebers_application_official", "hvac_appendix_official"):
+            raw = build_docx_bytes(prj, scn_id, template_profile=prof)
+            with zipfile.ZipFile(BytesIO(raw)) as zf:
+                xml = zf.read("word/document.xml").decode("utf-8")
+            self.assertNotIn("<w:shd", xml)
+            self.assertNotIn("047857", xml)
+            self.assertIn('w:eastAsia="標楷體"', xml)
+            self.assertIn('w:ascii="Times New Roman"', xml)
+            self.assertIn('w:top="1134"', xml)
+
+        # 2. Both official Excel templates: 0 solid colored fills, 標楷體 font, pure black borders
+        for prof in ("eewh_2023_official", "ebers_official"):
+            raw = build_excel_bytes(prj, scn_id, template_profile=prof)
+            with zipfile.ZipFile(BytesIO(raw)) as zf:
+                styles = zf.read("xl/styles.xml").decode("utf-8")
+            self.assertNotIn("047857", styles)
+            self.assertNotIn('patternType="solid"', styles)
+            self.assertIn('val="標楷體"', styles)
+            self.assertIn('rgb="FF000000"', styles)
+
 
 if __name__ == "__main__":
     unittest.main()
