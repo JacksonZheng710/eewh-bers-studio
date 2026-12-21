@@ -535,6 +535,12 @@ def build_docx_bytes(
     if template_profile == "ebers_application_official":
         from eewh_bers.report.official_templates import build_ebers_application_docx
         return build_ebers_application_docx(project, scenario_id)
+    if template_profile == "eewh_bc_application_official":
+        from eewh_bers.report.official_templates import build_eewh_bc_application_docx
+        return build_eewh_bc_application_docx(project, scenario_id)
+    if template_profile == "eewh_hvac_plan_official":
+        from eewh_bers.report.official_templates import build_eewh_hvac_plan_docx
+        return build_eewh_hvac_plan_docx(project, scenario_id)
     if template_profile == "hvac_appendix_official":
         from eewh_bers.report.official_templates import build_hvac_appendix_docx
         return build_hvac_appendix_docx(project, scenario_id)

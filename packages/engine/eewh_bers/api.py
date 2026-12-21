@@ -85,6 +85,7 @@ class ExportReq(BaseModel):
     docxProfile: str = "ebers_application_official"
     customExcelTemplatePath: str | None = None
     customDocxTemplatePath: str | None = None
+    bundleItems: list[dict[str, str]] | None = None
 
 
 class DownloadReq(BaseModel):
@@ -163,6 +164,20 @@ def post_export(req: ExportReq) -> dict[str, Any]:
     stem = _safe(f"{req.project.meta.projectName}_{req.project.meta.revisionLabel}")
     calc = calculate_all_scenarios(req.project)
     files: dict[str, str] = {}
+    if req.bundleItems:
+        for item in req.bundleItems:
+            key = item.get("id", "report")
+            fmt = item.get("format", "docx")
+            prof = item.get("profile", "studio_standard")
+            suffix = _safe(item.get("suffix", prof))
+            item_stem = f"{stem}_{suffix}" if suffix else stem
+            if fmt == "xlsx":
+                files[key] = str(export_excel_file(calc, _unique(out_dir, item_stem, "xlsx"), req.scenarioId, template_profile=prof, custom_template_path=req.customExcelTemplatePath))
+            elif fmt == "docx":
+                files[key] = str(export_docx_file(calc, _unique(out_dir, item_stem, "docx"), req.scenarioId, template_profile=prof, custom_template_path=req.customDocxTemplatePath))
+            elif fmt == "pdf":
+                files[key] = str(export_pdf_file(calc, _unique(out_dir, item_stem, "pdf"), req.scenarioId))
+        return {"outputDir": str(out_dir), "files": files}
     for fmt in req.formats:
         if fmt == "xlsx":
             files[fmt] = str(export_excel_file(calc, _unique(out_dir, stem, "xlsx"), req.scenarioId, template_profile=req.excelProfile, custom_template_path=req.customExcelTemplatePath))

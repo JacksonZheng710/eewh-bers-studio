@@ -417,8 +417,16 @@ class EngineRegressionTests(unittest.TestCase):
             "田尾", "彰化", "騏鋐", "陳緯中", "嶺東路", "04-2382", "23825123", "23825161",
             "wesley.chen", "007714", "台體", "長啓", "體育運動大學", "嘉義", "鹿谷",
             "科博館", "陳匯中", "1108田尾", "公所路201號",
+            "川騰", "百齡段", "喬水", "009153", "B14854", "友座", "碧湖段",
         ]
-        expected = ["eewh_2023_v313_master.xlsx", "eewh_2019_v3_master.xlsx", "tabc_eberse_2024_master.docx"]
+        expected = [
+            "eewh_2023_v313_master.xlsx",
+            "eewh_2019_v3_master.xlsx",
+            "tabc_eberse_2024_master.docx",
+            "eewh_bc_2023_master.docx",
+            "eewh_bc_2019_master.docx",
+            "eewh_hvac_plan_master.docx",
+        ]
         for fname in expected:
             p = MASTERS_DIR / fname
             self.assertTrue(p.exists(), f"Missing official master: {fname}")
@@ -437,7 +445,7 @@ class EngineRegressionTests(unittest.TestCase):
                 wb.close()
             else:
                 doc = Document(str(p))
-                self.assertEqual(len(doc.tables), 14)
+                self.assertGreaterEqual(len(doc.tables), 4)
 
     def test_inplace_official_master_filling_eewh_and_tabc(self) -> None:
         """Verify True In-Place Official Master Filling for EEWH 2023 (14-sheet), EEWH 2019 (13-sheet), and TABC Word (38 tables)."""
@@ -484,6 +492,28 @@ class EngineRegressionTests(unittest.TestCase):
         # Verify zero unreplaced {{...}} placeholders anywhere in tables
         all_tbl_txt = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
         self.assertNotIn("{{", all_tbl_txt)
+
+        # 4. EEWH-BC 2023 & 2019 Official Word (35 tables, 九大指標 + EAC加權表 + D-1)
+        for p_obj in (prj, prj19):
+            s_obj = p_obj.scenarios[1]
+            r_obj = s_obj.result
+            assert r_obj is not None
+            bc_bytes = build_docx_bytes(p_obj, s_obj.id, template_profile="eewh_bc_application_official")
+            doc_bc = Document(BytesIO(bc_bytes))
+            self.assertEqual(len(doc_bc.tables), 35)
+            self.assertEqual(doc_bc.tables[6].rows[5].cells[4].text.strip(), f"{r_obj.eacFinal:.3f}")
+            self.assertEqual(doc_bc.tables[8].rows[4].cells[4].text.strip(), f"{r_obj.eacFinal:.3f}")
+            bc_txt = "\n".join(c.text for t in doc_bc.tables for row in t.rows for c in row.cells)
+            self.assertNotIn("{{", bc_txt)
+
+        # 5. EEWH 空調系統節能計算書 (空調計畫書原版母版)
+        plan_bytes = build_docx_bytes(prj, scn.id, template_profile="eewh_hvac_plan_official")
+        doc_plan = Document(BytesIO(plan_bytes))
+        self.assertEqual(len(doc_plan.tables), 4)
+        self.assertEqual(doc_plan.tables[0].rows[1].cells[1].text.strip(), prj.meta.projectName)
+        self.assertIn(f"{res.eacFinal:.3f}", doc_plan.tables[2].rows[21].cells[1].text)
+        plan_txt = "\n".join(c.text for t in doc_plan.tables for row in t.rows for c in row.cells)
+        self.assertNotIn("{{", plan_txt)
 
     def test_golden_eewh_2019_v3_bc_rs_gf_exact(self) -> None:
         """Anonymized golden regression locking EEWH-2019 (3rd ed., 2nd printing) V3 BC/RS/GF exact values."""

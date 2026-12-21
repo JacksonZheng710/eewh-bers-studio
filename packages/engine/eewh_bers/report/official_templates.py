@@ -517,6 +517,255 @@ def fill_tabc_eberse_master_docx(project: Project, scenario_id: str | None = Non
     return buf.getvalue()
 
 
+def _replace_docx_placeholders(doc: Any, mapping: dict[str, str]) -> None:
+    """Replace placeholders across every <w:p> in body, nested tables, headers, and footers while preserving run font."""
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def _walk(root_elem: Any) -> None:
+        for p_el in root_elem.iter(f"{W}p"):
+            t_nodes = list(p_el.iter(f"{W}t"))
+            if not t_nodes:
+                continue
+            full = "".join(t.text or "" for t in t_nodes)
+            new_full = full
+            for k, v in mapping.items():
+                if k in new_full:
+                    new_full = new_full.replace(k, v)
+            if new_full != full:
+                t_nodes[0].text = new_full
+                for tn in t_nodes[1:]:
+                    tn.text = ""
+
+    _walk(doc.element.body)
+    for sec in doc.sections:
+        for hf in (sec.header, sec.footer, sec.first_page_header, sec.first_page_footer):
+            if hf is not None and hf._element is not None:
+                _walk(hf._element)
+
+
+def fill_eewh_bc_application_docx(project: Project, scenario_id: str | None = None) -> bytes | None:
+    """True In-Place Official Master Filling for EEWH-2023 / EEWH-2019 基本型(BC) 評定申請書 (.docx).
+
+    Preserves 100% of official 35-table Green Building BC application layout, 標楷體/Times New Roman fonts,
+    九大指標總表, 空調節能 EAC 面積加權表, D-1 能效分級表, 日常節能指標評估表, and legal forms.
+    """
+    prj, scn = _resolve_scenario(project, scenario_id)
+    is_2019 = prj.rulesetId == "eewh_2019_bc"
+    master_path = MASTERS_DIR / ("eewh_bc_2019_master.docx" if is_2019 else "eewh_bc_2023_master.docx")
+    if not master_path.exists():
+        return None
+
+    res = scn.result
+    assert res is not None
+    m = prj.meta
+    c_area, vrf_area, ind_area, _design_kw = _system_areas(prj, scn)
+    central_tot = round(c_area + vrf_area, 2)
+    ac_tot = round(central_tot + ind_area, 2)
+    is_cert = m.stage == "certified"
+    today = date.today()
+    roc_date = f"中華民國{today.year - 1911}年{today.month}月{today.day}日"
+
+    doc = Document(str(master_path))
+    _replace_docx_placeholders(doc, {
+        "{{projectName}}": m.projectName or "",
+        "{{applicant}}": m.applicant or "",
+        "{{assessor}}": m.assessor or "",
+        "{{address}}": m.address or "",
+        "{{city}}": m.city or "",
+        "《申請單位名稱》": m.applicant or "",
+        "《設計單位名稱》": m.assessor or "",
+        "《委任單位名稱》": m.assessor or "",
+        "《評定單位提供》": m.applicationNo or "",
+    })
+
+    def chk(cond: bool) -> str:
+        return "■" if cond else "□"
+
+    # Table 0: Cover
+    t0 = doc.tables[0]
+    _set_docx_cell_text(t0.rows[0].cells[1], chk(is_cert))
+    _set_docx_cell_text(t0.rows[0].cells[3], chk(not is_cert))
+    _set_docx_cell_text(t0.rows[3].cells[1], m.applicant or "")
+    _set_docx_cell_text(t0.rows[7].cells[1], m.applicationNo or "")
+    _set_docx_cell_text(t0.rows[8].cells[0], roc_date)
+
+    # Table 3: B-1 評定報告總表
+    if len(doc.tables) > 3:
+        t3 = doc.tables[3]
+        _set_docx_cell_text(t3.rows[0].cells[1], m.applicationNo or "")
+        _set_docx_cell_text(t3.rows[1].cells[1], m.projectName)
+        _set_docx_cell_text(t3.rows[2].cells[1], m.applicant or "")
+        _set_docx_cell_text(t3.rows[3].cells[1], m.assessor or "")
+
+    # Table 6: 九大指標總表 (r4=外殼EEV, r5=空調節能EAC/RS42, r6=照明EL, r7=建築能效SCORE in 2023)
+    if len(doc.tables) > 6:
+        t6 = doc.tables[6]
+        if len(t6.rows) > 6:
+            _set_docx_cell_text(t6.rows[4].cells[2], "■")
+            _set_docx_cell_text(t6.rows[4].cells[4], f"{res.eevFinal:.3f}")
+            _set_docx_cell_text(t6.rows[5].cells[2], "■")
+            _set_docx_cell_text(t6.rows[5].cells[4], f"{res.eacFinal:.3f}")
+            _set_docx_cell_text(t6.rows[5].cells[7], f"RS42=53.30×【0.80-{res.eacFinal:.3f}】={res.rs42ByEac:.3f}\n(取上限 {res.rs42Max:.1f} 分)")
+            _set_docx_cell_text(t6.rows[6].cells[2], "■")
+            _set_docx_cell_text(t6.rows[6].cells[4], f"{res.elFinal:.3f}")
+            if not is_2019 and len(t6.rows) > 7 and prj.assessmentMode == "bers_full":
+                _set_docx_cell_text(t6.rows[7].cells[2], "■")
+                _set_docx_cell_text(t6.rows[7].cells[4], f"{res.score:.1f}")
+
+    # Table 8: 空調節能 EAC 面積加權表 (5x6)
+    if len(doc.tables) > 8:
+        t8 = doc.tables[8]
+        c_pct = (central_tot / ac_tot * 100.0) if ac_tot > 0 else 0.0
+        i_pct = (ind_area / ac_tot * 100.0) if ac_tot > 0 else 0.0
+        eac_c = res.eacCentral if res.eacCentral is not None else (res.eacVrf if res.eacVrf is not None else 0.0)
+        eac_i = res.eacIndividual if res.eacIndividual is not None else 0.0
+        _set_docx_cell_text(t8.rows[1].cells[1], f"{central_tot:.2f}")
+        _set_docx_cell_text(t8.rows[1].cells[2], f"{c_pct:.2f} %")
+        _set_docx_cell_text(t8.rows[1].cells[3], f"{eac_c:.3f}" if central_tot > 0 else "-")
+        _set_docx_cell_text(t8.rows[1].cells[4], f"{(c_pct / 100.0) * eac_c:.3f}" if central_tot > 0 else "0.000")
+        _set_docx_cell_text(t8.rows[1].cells[5], f"{res.eacFinal:.3f}")
+        _set_docx_cell_text(t8.rows[2].cells[1], f"{ind_area:.2f}")
+        _set_docx_cell_text(t8.rows[2].cells[2], f"{i_pct:.2f} %")
+        _set_docx_cell_text(t8.rows[2].cells[3], f"{eac_i:.3f}" if ind_area > 0 else "-")
+        _set_docx_cell_text(t8.rows[2].cells[4], f"{(i_pct / 100.0) * eac_i:.3f}" if ind_area > 0 else "0.000")
+        _set_docx_cell_text(t8.rows[4].cells[1], f"{ac_tot:.2f}")
+        _set_docx_cell_text(t8.rows[4].cells[2], "100.00 %" if ac_tot > 0 else "0.00 %")
+        _set_docx_cell_text(t8.rows[4].cells[4], f"{res.eacFinal:.3f}")
+
+    # Table 9: D-1 能效等級分級表 (9x4)
+    if len(doc.tables) > 9 and len(doc.tables[9].rows) >= 9:
+        t9 = doc.tables[9]
+        euin, euig, euimax = res.euin, res.euig, res.euimax
+        eui_1 = round(euin + (10 / 40) * (euig - euin), 2)
+        eui_2 = round(euin + (20 / 40) * (euig - euin), 2)
+        eui_3 = round(euin + (30 / 40) * (euig - euin), 2)
+        eui_5 = round(euig + (10 / 50) * (euimax - euig), 2)
+        eui_6 = round(euig + (30 / 50) * (euimax - euig), 2)
+        d_rows = [
+            ("1+", f"EUIn={euin:.2f}"),
+            ("1", f"EUIn+(10/40)×(EUIg-EUIn)={eui_1:.2f}"),
+            ("2", f"EUIn+(20/40)×(EUIg-EUIn)={eui_2:.2f}"),
+            ("3", f"EUIn+(30/40)×(EUIg-EUIn)={eui_3:.2f}"),
+            ("4", f"EUIg={euig:.2f}"),
+            ("5", f"EUIg+(10/50)×(EUImax-EUIg)={eui_5:.2f}"),
+            ("6", f"EUIg+(30/50)×(EUImax-EUIg)={eui_6:.2f}"),
+            ("7", f"EUIg+(30/50)×(EUImax-EUIg)={eui_6:.2f}"),
+        ]
+        for r_i, (g_code, txt) in enumerate(d_rows, start=1):
+            _set_docx_cell_text(t9.rows[r_i].cells[0], f"{chk(res.grade == g_code)} {g_code}")
+            _set_docx_cell_text(t9.rows[r_i].cells[3], txt)
+
+    # Table 10: E-1 聯絡人資料表
+    if len(doc.tables) > 10 and len(doc.tables[10].rows) > 10:
+        t10 = doc.tables[10]
+        _set_docx_cell_text(t10.rows[0].cells[2], m.projectName)
+        _set_docx_cell_text(t10.rows[1].cells[2], m.applicant or "")
+        _set_docx_cell_text(t10.rows[5].cells[2], m.address or "")
+        _set_docx_cell_text(t10.rows[10].cells[2], m.assessor or "")
+
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def fill_eewh_hvac_plan_docx(project: Project, scenario_id: str | None = None) -> bytes | None:
+    """True In-Place Official Master Filling for 綠建築《空調系統節能計算書（空調計畫書）》 (.docx).
+
+    Preserves official cover, TOC, 基本資料表, 技師簽證圖記欄, 22×3 中央空調系統節能計算式,
+    and 25×9 表2-4.8 空調節能技術簡易評估表.
+    """
+    master_path = MASTERS_DIR / "eewh_hvac_plan_master.docx"
+    if not master_path.exists():
+        return None
+
+    prj, scn = _resolve_scenario(project, scenario_id)
+    res = scn.result
+    assert res is not None
+    m = prj.meta
+    c_area, vrf_area, ind_area, design_kw = _system_areas(prj, scn)
+    ac_tot = round(c_area + vrf_area + ind_area, 2)
+    _, cz_label = _climate_code_and_label(m.city, getattr(m, "climateZone", None))
+    today = date.today()
+    roc_date = f"中華民國 {today.year - 1911} 年 {today.month:02d} 月 {today.day:02d} 日"
+
+    ps_kw = round(sum((ch.inputPowerKw if ch.inputPowerKw > 0 else ch.capacityUsrt * 3.517 / max(ch.cop, 0.1)) * max(1, ch.units) for ch in scn.hvac.chillers) + sum(v.outdoorCapacityKw / max(v.cspf, 1.0) for v in scn.hvac.vrfSystems), 2)
+    pf_kw = round(sum(f.motorPowerKw * max(1, f.units) for f in scn.hvac.fans), 2)
+    pp_kw = round(sum(p.motorPowerKw * max(1, p.units) for p in scn.hvac.pumps), 2)
+    pt_kw = round(sum(ch.towerPowerKw * max(1, ch.units) for ch in scn.hvac.chillers), 2)
+    ptot = ps_kw + pf_kw + pp_kw + pt_kw
+    prs = (ps_kw / ptot) if ptot > 0 else 1.0
+    prf = (pf_kw / ptot) if ptot > 0 else 0.0
+    prp = (pp_kw / ptot) if ptot > 0 else 0.0
+    prt = (pt_kw / ptot) if ptot > 0 else 0.0
+
+    doc = Document(str(master_path))
+    _replace_docx_placeholders(doc, {
+        "{{projectName}}": m.projectName or "",
+        "{{applicant}}": m.applicant or "",
+        "{{assessor}}": m.assessor or "",
+        "{{address}}": m.address or "",
+        "{{city}}": m.city or "",
+        "中華民國   114年06月05日": roc_date,
+    })
+
+    # Table 0: 建築物基本資料 (3x4)
+    t0 = doc.tables[0]
+    _set_docx_cell_text(t0.rows[0].cells[1], m.applicationNo or "")
+    _set_docx_cell_text(t0.rows[0].cells[3], m.buildingSummary or "")
+    _set_docx_cell_text(t0.rows[1].cells[1], m.projectName)
+    _set_docx_cell_text(t0.rows[1].cells[3], f"{res.totalFloorAreaM2:,.2f} m²")
+    _set_docx_cell_text(t0.rows[2].cells[1], m.eewhCategory)
+    _set_docx_cell_text(t0.rows[2].cells[3], f"{cz_label}地區")
+
+    # Table 1: 技師簽證單位 (3x5)
+    t1 = doc.tables[1]
+    _set_docx_cell_text(t1.rows[0].cells[2], m.assessor or "＿＿＿＿＿＿＿＿＿＿＿＿")
+
+    # Table 2 (orig Table 15): 中央空調系統節能計算式 (22x3)
+    if len(doc.tables) > 2 and len(doc.tables[2].rows) >= 22:
+        t15 = doc.tables[2]
+        _set_docx_cell_text(t15.rows[1].cells[1], f"冰水主機／熱源總容量：ΣHCi = {res.totalChillerUsrt:,.2f} USRT")
+        _set_docx_cell_text(t15.rows[2].cells[1], f"總空調面積：AFc = {ac_tot:,.2f} m²（中央 {c_area:,.2f} + VRF {vrf_area:,.2f} + 個別 {ind_area:,.2f}）")
+        _set_docx_cell_text(t15.rows[3].cells[1], f"冰水主機設計面積：Acs = AFc ÷ ΣHCi = {res.acsM2PerUsrt if res.acsM2PerUsrt is not None else '-'} m²/USRT")
+        _set_docx_cell_text(t15.rows[8].cells[1], f"主機容量合理性：HSC = {res.hscRatio if res.hscRatio is not None else '-'}（上限 ≤ {res.hscLimit:.2f}，設計冷房負荷 {design_kw:,.1f} kW）")
+        _set_docx_cell_text(t15.rows[9].cells[1], f"主機效率比：Σ(HCi×COPci) ÷ Σ(HCi×COPi×HTi) = {res.eacChillerRatio if res.eacChillerRatio is not None else '-'}")
+        _set_docx_cell_text(t15.rows[10].cells[1], f"風機效率比：Σ(PFi) ÷ Σ(PFci) = {res.eacFanRatio if res.eacFanRatio is not None else '-'}")
+        _set_docx_cell_text(t15.rows[11].cells[1], f"送水效率比：Σ(PPi) ÷ Σ(PPci) = {res.eacPumpRatio if res.eacPumpRatio is not None else '-'}")
+        _set_docx_cell_text(t15.rows[12].cells[1], f"熱源系統設計功率：Ps = {ps_kw:,.2f} kW")
+        _set_docx_cell_text(t15.rows[13].cells[1], f"送風系統設計功率：Pf = {pf_kw:,.2f} kW")
+        _set_docx_cell_text(t15.rows[14].cells[1], f"送水系統設計功率：Pp = {pp_kw:,.2f} kW")
+        _set_docx_cell_text(t15.rows[15].cells[1], f"冷卻水塔設計功率：Pt = {pt_kw:,.2f} kW")
+        _set_docx_cell_text(t15.rows[16].cells[1], f"熱源系統設計功率比：PRs = Ps÷(Ps+Pf+Pp+Pt) = {prs:.3f}")
+        _set_docx_cell_text(t15.rows[17].cells[1], f"送風系統設計功率比：PRf = Pf÷(Ps+Pf+Pp+Pt) = {prf:.3f}")
+        _set_docx_cell_text(t15.rows[18].cells[1], f"送水系統設計功率比：PRp = Pp÷(Ps+Pf+Pp+Pt) = {prp:.3f}")
+        _set_docx_cell_text(t15.rows[19].cells[1], f"冷卻水塔設計功率比：PRt = Pt÷(Ps+Pf+Pp+Pt) = {prt:.3f}")
+        _set_docx_cell_text(t15.rows[20].cells[1], f"空調節能技術優惠總計：Rm = Σ(αj×rj) = {res.eacRmCredit:.3f}")
+        _set_docx_cell_text(
+            t15.rows[21].cells[1],
+            f"建築物加權總 EAC = {res.eacFinal:.3f}（{'合格通過' if res.eacPass else '未達基準'}）｜"
+            f"系統得分 RS42（{m.eewhCategory}）= {res.rs42ByEac:.3f} / {res.rs42Max:.1f} 分"
+            f"（分系統加權 {res.rs42Weighted:.3f} 分）",
+        )
+
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_eewh_bc_application_docx(project: Project, scenario_id: str | None = None) -> bytes:
+    master_bytes = fill_eewh_bc_application_docx(project, scenario_id)
+    if master_bytes is not None:
+        return master_bytes
+    return build_ebers_application_docx(project, scenario_id)
+
+
+def build_eewh_hvac_plan_docx(project: Project, scenario_id: str | None = None) -> bytes:
+    master_bytes = fill_eewh_hvac_plan_docx(project, scenario_id)
+    if master_bytes is not None:
+        return master_bytes
+    return build_hvac_appendix_docx(project, scenario_id)
+
+
 # ==============================================================================
 # 1. Official 14-Sheet EEWH-BCRSGF 2023 v3.13 Live-Formula Excel
 # ==============================================================================
