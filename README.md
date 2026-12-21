@@ -1,6 +1,10 @@
 # EEWH-BERS Studio（台灣綠建築空調 EAC 與建築能效評估系統）
 
-> **目前階段**：架構規劃定案（尚未實作應用程式碼）。完整規劃請見 [docs/architecture-blueprint.md](./docs/architecture-blueprint.md) 與 [docs/decision-log.md](./docs/decision-log.md)。
+> **目前階段**：架構與 UI/UX 設計規劃定案（尚未實作應用程式碼）。完整規劃請見：
+> - 架構藍圖：[docs/architecture-blueprint.md](./docs/architecture-blueprint.md)
+> - 架構決策紀錄：[docs/decision-log.md](./docs/decision-log.md)
+> - UI/UX 介面與互動規格：[docs/ui-ux-spec.md](./docs/ui-ux-spec.md)
+> - 設計系統主檔：[design-system/eewh-bers-studio/MASTER.md](./design-system/eewh-bers-studio/MASTER.md)
 
 ## 專案定位
 
