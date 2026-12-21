@@ -24,6 +24,9 @@ venv/
 .mypy_cache/
 .ruff_cache/
 build/
+!apps/desktop/build/
+!apps/desktop/build/icon.ico
+!apps/desktop/build/icon.png
 dist/
 *.egg-info/
 
