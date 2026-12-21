@@ -1,310 +1,110 @@
 export type AssessmentMode = 'eac_only' | 'bers_full';
 export type RulesetId = 'eewh_2023_bc' | 'bersn_2024' | 'eberse_2024';
-export type ScenarioRole = 'baseline' | 'improved' | 'option';
 export type EnvelopeMode = 'direct_input' | 'simplified_calc';
-
-export type NavSection =
-  | 'project'
-  | 'spaces'
-  | 'hvac'
-  | 'lighting'
-  | 'envelope'
-  | 'extras'
-  | 'overview'
-  | 'export'
-  | 'catalog';
+export type NavSection = 'project' | 'spaces' | 'hvac' | 'lighting' | 'envelope' | 'extras' | 'overview' | 'export' | 'catalog';
 
 export interface BuildingMeta {
-  projectName: string;
-  applicationNo: string;
-  address: string;
-  city: string;
-  buildingType: 'non_residential' | 'residential';
-  buildingSummary: string;
-  applicant: string;
-  assessor: string;
-  stage: 'candidate' | 'revision' | 'certified';
-  revisionLabel: string;
-  ur: number;
-  cfe: number;
-  beta1: number;
-  weightA: number;
-  weightB: number;
-  weightC: number;
-  es: number;
-  elevatorEf: number;
-  hotWaterHpcKw: number;
-  ehwe: number;
+  projectName: string; applicationNo: string; address: string; city: string;
+  buildingType: 'non_residential' | 'residential'; buildingSummary: string;
+  applicant: string; assessor: string; stage: 'candidate' | 'revision' | 'certified';
+  revisionLabel: string; ur: number; cfe: number; beta1: number;
+  weightA: number; weightB: number; weightC: number; es: number;
+  elevatorEf: number; hotWaterHpcKw: number; ehwe: number;
 }
 
 export interface SpaceItem {
-  id: string;
-  floor: string;
-  name: string;
-  count: number;
-  areaM2: number;
-  ceilingHeightM: number;
-  zoneCode: string;
-  isAirConditioned: boolean;
-  isExempt: boolean;
-  designCoolingLoadKw?: number | null;
-  sourceTag: string;
-  geometryPolygon?: number[][] | null;
+  id: string; floor: string; name: string; count: number; areaM2: number;
+  ceilingHeightM: number; zoneCode: string; isAirConditioned: boolean;
+  isExempt: boolean; designCoolingLoadKw?: number | null; sourceTag: string;
 }
 
 export interface ChillerUnit {
-  id: string;
-  tag: string;
-  brandModel: string;
-  chillerType: string;
-  capacityUsrt: number;
-  cop: number;
-  copciOverride?: number | null;
-  htFactor: number;
-  inputPowerKw: number;
-  towerPowerKw: number;
-  units: number;
-  servedSpaceIds: string[];
-  notes: string;
+  id: string; tag: string; brandModel: string; chillerType: string;
+  capacityUsrt: number; cop: number; copciOverride?: number | null; htFactor: number;
+  inputPowerKw: number; towerPowerKw: number; units: number; servedSpaceIds: string[]; notes: string;
 }
 
 export interface FanUnit {
-  id: string;
-  tag: string;
-  systemType: 'AHU' | 'FCU' | 'PAU' | 'ERV';
-  mode: 'detailed' | 'no_airside';
-  airflowCmm: number;
-  staticPressurePa: number;
-  motorPowerKw: number;
-  baselinePowerKw?: number | null;
-  units: number;
-  notes: string;
+  id: string; tag: string; systemType: 'AHU' | 'FCU' | 'PAU' | 'ERV'; mode: 'detailed' | 'no_airside';
+  airflowCmm: number; staticPressurePa: number; motorPowerKw: number; baselinePowerKw?: number | null; units: number; notes: string;
 }
 
 export interface PumpUnit {
-  id: string;
-  tag: string;
-  pumpRole: 'chilled' | 'condenser' | 'secondary';
-  flowLpm: number;
-  headM: number;
-  motorPowerKw: number;
-  baselinePowerKw?: number | null;
-  units: number;
-  notes: string;
+  id: string; tag: string; pumpRole: 'chilled' | 'condenser' | 'secondary';
+  flowLpm: number; headM: number; motorPowerKw: number; baselinePowerKw?: number | null; units: number; notes: string;
 }
 
 export interface VrfSystem {
-  id: string;
-  tag: string;
-  brandModel: string;
-  outdoorCapacityKw: number;
-  indoorTotalCapacityKw: number;
-  cspf: number;
-  cspfBaseOverride?: number | null;
-  inputPowerKw: number;
-  horizontalPipeM: number;
-  verticalPipeM: number;
-  bendCount: number;
-  branchCount: number;
-  servedAreaM2: number;
-  servedSpaceIds: string[];
-  notes: string;
+  id: string; tag: string; brandModel: string; outdoorCapacityKw: number; indoorTotalCapacityKw: number;
+  cspf: number; cspfBaseOverride?: number | null; inputPowerKw: number;
+  horizontalPipeM: number; verticalPipeM: number; bendCount: number; branchCount: number;
+  servedAreaM2: number; servedSpaceIds: string[]; notes: string;
 }
 
 export interface IndividualAcUnit {
-  id: string;
-  tag: string;
-  brandModel: string;
-  acCategory: 'split' | 'packaged' | 'window' | 'ducted_exempt';
-  capacityKw: number;
-  cspf: number;
-  inputPowerKw: number;
-  efficiencyTier: 1 | 2 | 3 | 4 | 5;
-  units: number;
-  servedAreaM2: number;
-  servedSpaceIds: string[];
-  notes: string;
+  id: string; tag: string; brandModel: string; acCategory: 'split' | 'packaged' | 'window' | 'ducted_exempt';
+  capacityKw: number; cspf: number; inputPowerKw: number; efficiencyTier: 1 | 2 | 3 | 4 | 5;
+  units: number; servedAreaM2: number; servedSpaceIds: string[]; notes: string;
 }
 
-export interface SavingTechSelection {
-  code: string;
-  enabled: boolean;
-  areaRatio: number;
-  customAlpha?: number | null;
-}
+export interface SavingTechSelection { code: string; enabled: boolean; areaRatio: number; customAlpha?: number | null; }
 
 export interface HvacConfig {
-  centralServedAreaM2: number;
-  inacFactor: number;
-  chillers: ChillerUnit[];
-  fans: FanUnit[];
-  pumps: PumpUnit[];
-  vrfSystems: VrfSystem[];
-  individualUnits: IndividualAcUnit[];
-  savingTechs: SavingTechSelection[];
+  centralServedAreaM2: number; inacFactor: number; chillers: ChillerUnit[]; fans: FanUnit[];
+  pumps: PumpUnit[]; vrfSystems: VrfSystem[]; individualUnits: IndividualAcUnit[]; savingTechs: SavingTechSelection[];
 }
 
 export interface LightingEntry {
-  id: string;
-  spaceId: string;
-  spaceName: string;
-  fixtureModel: string;
-  wattsPerUnit: number;
-  quantity: number;
-  controlFactor: number;
-  notes: string;
+  id: string; spaceId: string; spaceName: string; fixtureModel: string;
+  wattsPerUnit: number; quantity: number; controlFactor: number; notes: string;
 }
 
 export interface EnvelopeConfig {
   mode: EnvelopeMode;
-  direct: {
-    eevValue: number;
-    envload?: number | null;
-    req?: number | null;
-    sourceNote: string;
-  };
-  simplified: {
-    roofAreaM2: number;
-    roofUValue: number;
-    wallAreaM2: number;
-    windowAreaM2: number;
-    windowShgc: number;
-    shadingFactorKi: number;
-  };
+  direct: { eevValue: number; envload?: number | null; req?: number | null; sourceNote: string };
+  simplified: { roofAreaM2: number; roofUValue: number; wallAreaM2: number; windowAreaM2: number; windowShgc: number; shadingFactorKi: number };
 }
 
-export interface ExtrasConfig {
-  pvAnnualKwh: number;
-  renewableBonusScore: number;
-  notes: string;
-}
-
-export interface FormulaProvenance {
-  metric: string;
-  label: string;
-  value: number;
-  unit: string;
-  formula: string;
-  substituted: string;
-  citation: string;
-}
-
-export interface DiagnosticItem {
-  id: string;
-  severity: 'error' | 'warning' | 'info';
-  module: string;
-  targetId?: string | null;
-  field?: string | null;
-  message: string;
-}
+export interface ExtrasConfig { pvAnnualKwh: number; renewableBonusScore: number; notes: string; }
+export interface FormulaProvenance { metric: string; label: string; value: number; unit: string; formula: string; substituted: string; citation: string; }
+export interface DiagnosticItem { id: string; severity: 'error' | 'warning' | 'info'; module: string; targetId?: string | null; field?: string | null; message: string; }
 
 export interface ScenarioCalculationResult {
-  engineVersion: string;
-  rulesetId: string;
-  inputHash: string;
-  calculatedAt: string;
-  totalFloorAreaM2: number;
-  evaluatedAreaM2: number;
-  exemptAreaM2: number;
-  acAreaM2: number;
-  eacCentral?: number | null;
-  eacVrf?: number | null;
-  eacIndividual?: number | null;
-  eacFinal: number;
-  eacPass: boolean;
-  eacChillerRatio?: number | null;
-  eacFanRatio?: number | null;
-  eacPumpRatio?: number | null;
-  eacRmCredit: number;
-  totalChillerUsrt: number;
-  totalHvacPowerKw: number;
-  totalLightingWatts: number;
-  averageLpd: number;
-  baselineLpd: number;
-  elFinal: number;
-  eevFinal: number;
-  eevModeUsed: EnvelopeMode;
-  siStar: number;
-  score: number;
-  grade: string;
-  gradeLabel: string;
-  nextGrade?: string | null;
-  pointsToNextGrade?: number | null;
-  aeui: number;
-  leui: number;
-  eeui: number;
-  htEui: number;
-  hpEui: number;
-  euin: number;
-  euig: number;
-  euimax: number;
-  euiStar: number;
-  ceiStar: number;
-  teui: number;
-  pvOffsetEui: number;
-  provenance: FormulaProvenance[];
-  diagnostics: DiagnosticItem[];
+  engineVersion: string; rulesetId: string; inputHash: string; calculatedAt: string;
+  totalFloorAreaM2: number; evaluatedAreaM2: number; exemptAreaM2: number; acAreaM2: number;
+  eacCentral?: number | null; eacVrf?: number | null; eacIndividual?: number | null;
+  eacFinal: number; eacPass: boolean; eacChillerRatio?: number | null; eacFanRatio?: number | null;
+  eacPumpRatio?: number | null; eacRmCredit: number; totalChillerUsrt: number; totalHvacPowerKw: number;
+  totalLightingWatts: number; averageLpd: number; baselineLpd: number; elFinal: number;
+  eevFinal: number; eevModeUsed: EnvelopeMode; siStar: number; score: number;
+  grade: string; gradeLabel: string; nextGrade?: string | null; pointsToNextGrade?: number | null;
+  aeui: number; leui: number; eeui: number; htEui: number; hpEui: number;
+  euin: number; euig: number; euimax: number; euiStar: number; ceiStar: number; teui: number; pvOffsetEui: number;
+  provenance: FormulaProvenance[]; diagnostics: DiagnosticItem[];
 }
 
 export interface Scenario {
-  id: string;
-  name: string;
-  role: ScenarioRole;
-  description: string;
-  hvac: HvacConfig;
-  lighting: LightingEntry[];
-  envelope: EnvelopeConfig;
-  extras: ExtrasConfig;
-  result?: ScenarioCalculationResult | null;
-  stale: boolean;
+  id: string; name: string; role: 'baseline' | 'improved' | 'option'; description: string;
+  hvac: HvacConfig; lighting: LightingEntry[]; envelope: EnvelopeConfig; extras: ExtrasConfig;
+  result?: ScenarioCalculationResult | null; stale: boolean;
 }
 
 export interface CatalogItem {
-  id: string;
-  category: 'chiller' | 'vrf' | 'individual' | 'lighting';
-  brand: string;
-  model: string;
-  chillerType?: string;
-  capacityUsrt?: number | null;
-  capacityKw?: number | null;
-  cop?: number | null;
-  cspf?: number | null;
-  powerKw?: number | null;
-  efficiencyTier?: number | null;
-  watts?: number | null;
-  efficacyLmW?: number | null;
-  notes: string;
+  id: string; category: 'chiller' | 'vrf' | 'individual' | 'lighting'; brand: string; model: string;
+  chillerType?: string; capacityUsrt?: number | null; capacityKw?: number | null; cop?: number | null;
+  cspf?: number | null; powerKw?: number | null; efficiencyTier?: number | null; watts?: number | null; efficacyLmW?: number | null; notes: string;
 }
 
 export interface Project {
-  schemaVersion: number;
-  id: string;
-  assessmentMode: AssessmentMode;
-  rulesetId: RulesetId;
-  meta: BuildingMeta;
-  spaces: SpaceItem[];
-  scenarios: Scenario[];
-  activeScenarioId: string;
-  catalog: CatalogItem[];
-  projectPath?: string | null;
+  schemaVersion: number; id: string; assessmentMode: AssessmentMode; rulesetId: RulesetId;
+  meta: BuildingMeta; spaces: SpaceItem[]; scenarios: Scenario[]; activeScenarioId: string;
+  catalog: CatalogItem[]; projectPath?: string | null;
 }
 
 export interface ScenarioComparison {
-  ready: boolean;
-  message?: string;
-  baseName?: string;
-  targetName?: string;
-  baseGrade?: string;
-  targetGrade?: string;
-  scoreDelta?: number;
-  eacDelta?: number;
-  elDelta?: number;
-  eevDelta?: number;
-  euiDelta?: number;
-  ceiDelta?: number;
-  energySavingPct?: number;
-  annualKwhSaved?: number;
-  annualCo2SavedKg?: number;
+  ready: boolean; message?: string; baseName?: string; targetName?: string; baseGrade?: string; targetGrade?: string;
+  scoreDelta?: number; eacDelta?: number; elDelta?: number; eevDelta?: number; euiDelta?: number; ceiDelta?: number;
+  energySavingPct?: number; annualKwhSaved?: number; annualCo2SavedKg?: number;
 }
 
 export interface RulesetPayload {
@@ -316,25 +116,11 @@ export interface RulesetPayload {
   defaultCatalog: CatalogItem[];
 }
 
-export interface ExcelSheetInspection {
-  sheetName: string;
-  rowCount: number;
-  headerRow: number;
-  headers: string[];
-  suggestedTarget: string;
-  suggestedMapping: Record<string, number>;
-  previewRows: string[][];
-}
-
 export interface ExcelInspectResponse {
   filename: string;
-  sheets: ExcelSheetInspection[];
+  sheets: { sheetName: string; rowCount: number; headerRow: number; headers: string[]; suggestedTarget: string; suggestedMapping: Record<string, number>; previewRows: string[][] }[];
 }
 
 declare global {
-  interface Window {
-    eewhDesktop?: {
-      selectFolder: (title?: string) => Promise<string | null>;
-    };
-  }
+  interface Window { eewhDesktop?: { selectFolder: (title?: string) => Promise<string | null> }; }
 }

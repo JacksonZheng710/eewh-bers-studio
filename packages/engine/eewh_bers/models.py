@@ -1,22 +1,14 @@
-"""Pydantic v2 domain models for EEWH-BERS Studio.
-
-Architecture highlights (per ADR-001 ~ ADR-011):
-- Shared Building geometry/floors/spaces across scenarios
-- Native multi-scenario support (baseline / improved / option)
-- Hybrid HVAC (chiller + fan + pump + VRF + individual/packaged + Table 2-4.8)
-- Full Lighting (EL) & Dual-track Envelope (EEV: direct_input | simplified_calc)
-- Formula Provenance + inputHash stale detection + clickable Diagnostics
-"""
+"""Pydantic v2 domain models for EEWH-BERS Studio (multi-scenario, hybrid HVAC, dual-track EEV)."""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 from uuid import uuid4
 from pydantic import BaseModel, Field
 
 
-def _uid(prefix: str) -> str:
-    return f"{prefix}_{uuid4().hex[:8]}"
+def _uid(p: str) -> str:
+    return f"{p}_{uuid4().hex[:8]}"
 
 
 AssessmentMode = Literal["eac_only", "bers_full"]
@@ -37,16 +29,16 @@ class BuildingMeta(BaseModel):
     assessor: str = ""
     stage: Literal["candidate", "revision", "certified"] = "candidate"
     revisionLabel: str = "V1 初評"
-    ur: float = 0.90  # 城鄉係數 UR
-    cfe: float = 0.80  # 耗電量校正係數 CFe
-    beta1: float = 0.494  # 電力排碳係數 kgCO2e/kWh
-    weightA: float = 0.50  # 空調用電權重 a
-    weightB: float = 0.50  # 照明用電權重 b
-    weightC: float = 0.0  # 熱水用電權重 c
-    es: float = 0.06  # 外殼最大空調節能效率 Es
-    elevatorEf: float = 0.0  # 電梯耗電比 EF
-    hotWaterHpcKw: float = 0.0  # 中央熱水熱泵功率 HPC (kW)
-    ehwe: float = 1.0  # 中央熱水系統減碳效率 EHWe
+    ur: float = 0.90
+    cfe: float = 0.80
+    beta1: float = 0.494
+    weightA: float = 0.50
+    weightB: float = 0.50
+    weightC: float = 0.0
+    es: float = 0.06
+    elevatorEf: float = 0.0
+    hotWaterHpcKw: float = 0.0
+    ehwe: float = 1.0
 
 
 class SpaceItem(BaseModel):
@@ -72,7 +64,7 @@ class ChillerUnit(BaseModel):
     capacityUsrt: float = Field(default=0.0, ge=0.0)
     cop: float = Field(default=5.5, ge=0.0)
     copciOverride: float | None = None
-    htFactor: float = Field(default=1.0, ge=0.1)  # 熱傳／變頻修正 HTi
+    htFactor: float = Field(default=1.0, ge=0.1)
     inputPowerKw: float = Field(default=0.0, ge=0.0)
     towerPowerKw: float = Field(default=0.0, ge=0.0)
     units: int = Field(default=1, ge=1)
@@ -87,8 +79,8 @@ class FanUnit(BaseModel):
     mode: Literal["detailed", "no_airside"] = "detailed"
     airflowCmm: float = Field(default=0.0, ge=0.0)
     staticPressurePa: float = Field(default=0.0, ge=0.0)
-    motorPowerKw: float = Field(default=0.0, ge=0.0)  # PFi
-    baselinePowerKw: float | None = None  # PFci (auto-estimated if None)
+    motorPowerKw: float = Field(default=0.0, ge=0.0)
+    baselinePowerKw: float | None = None
     units: int = Field(default=1, ge=1)
     notes: str = ""
 
@@ -99,8 +91,8 @@ class PumpUnit(BaseModel):
     pumpRole: Literal["chilled", "condenser", "secondary"] = "chilled"
     flowLpm: float = Field(default=0.0, ge=0.0)
     headM: float = Field(default=0.0, ge=0.0)
-    motorPowerKw: float = Field(default=0.0, ge=0.0)  # PPi
-    baselinePowerKw: float | None = None  # PPci (auto-estimated if None)
+    motorPowerKw: float = Field(default=0.0, ge=0.0)
+    baselinePowerKw: float | None = None
     units: int = Field(default=1, ge=1)
     notes: str = ""
 
@@ -141,13 +133,13 @@ class IndividualAcUnit(BaseModel):
 class SavingTechSelection(BaseModel):
     code: str
     enabled: bool = False
-    areaRatio: float = Field(default=1.0, ge=0.0, le=1.0)  # r_k
+    areaRatio: float = Field(default=1.0, ge=0.0, le=1.0)
     customAlpha: float | None = None
 
 
 class HvacConfig(BaseModel):
     centralServedAreaM2: float = Field(default=0.0, ge=0.0)
-    inacFactor: float = Field(default=1.0, ge=1.0, le=1.2)  # E-BERSe 個別空調係數 (1.0 or 1.2)
+    inacFactor: float = Field(default=1.0, ge=1.0, le=1.2)
     chillers: list[ChillerUnit] = Field(default_factory=list)
     fans: list[FanUnit] = Field(default_factory=list)
     pumps: list[PumpUnit] = Field(default_factory=list)
@@ -163,7 +155,7 @@ class LightingEntry(BaseModel):
     fixtureModel: str = "LED 平板燈 36W"
     wattsPerUnit: float = Field(default=36.0, ge=0.0)
     quantity: int = Field(default=1, ge=0)
-    controlFactor: float = Field(default=1.0, ge=0.5, le=1.0)  # 自動調光／感應控制係數
+    controlFactor: float = Field(default=1.0, ge=0.5, le=1.0)
     notes: str = ""
 
 
@@ -176,7 +168,7 @@ class EnvelopeDirectInput(BaseModel):
 
 class EnvelopeSimplifiedInput(BaseModel):
     roofAreaM2: float = Field(default=0.0, ge=0.0)
-    roofUValue: float = Field(default=0.80, ge=0.1)  # W/(m2·K), statutory baseline ~0.8
+    roofUValue: float = Field(default=0.80, ge=0.1)
     wallAreaM2: float = Field(default=0.0, ge=0.0)
     windowAreaM2: float = Field(default=0.0, ge=0.0)
     windowShgc: float = Field(default=0.45, ge=0.05, le=1.0)
@@ -190,7 +182,7 @@ class EnvelopeConfig(BaseModel):
 
 
 class ExtrasConfig(BaseModel):
-    pvAnnualKwh: float = Field(default=0.0, ge=0.0)  # 屋頂太陽光電年發電量 kWh/yr
+    pvAnnualKwh: float = Field(default=0.0, ge=0.0)
     renewableBonusScore: float = Field(default=0.0, ge=0.0, le=15.0)
     notes: str = ""
 
@@ -208,7 +200,7 @@ class FormulaProvenance(BaseModel):
 class DiagnosticItem(BaseModel):
     id: str
     severity: DiagnosticSeverity
-    module: str  # "project" | "spaces" | "hvac" | "lighting" | "envelope" | "report"
+    module: str
     targetId: str | None = None
     field: str | None = None
     message: str
@@ -219,12 +211,10 @@ class ScenarioCalculationResult(BaseModel):
     rulesetId: str
     inputHash: str
     calculatedAt: str
-    # Totals
     totalFloorAreaM2: float
     evaluatedAreaM2: float
     exemptAreaM2: float
     acAreaM2: float
-    # EAC breakdown
     eacCentral: float | None = None
     eacVrf: float | None = None
     eacIndividual: float | None = None
@@ -236,15 +226,12 @@ class ScenarioCalculationResult(BaseModel):
     eacRmCredit: float = 0.0
     totalChillerUsrt: float = 0.0
     totalHvacPowerKw: float = 0.0
-    # Lighting EL
     totalLightingWatts: float
     averageLpd: float
     baselineLpd: float
     elFinal: float
-    # Envelope EEV
     eevFinal: float
     eevModeUsed: EnvelopeMode
-    # BERS
     siStar: float
     score: float
     grade: str
@@ -263,7 +250,6 @@ class ScenarioCalculationResult(BaseModel):
     ceiStar: float
     teui: float
     pvOffsetEui: float
-    # Transparency & checks
     provenance: list[FormulaProvenance] = Field(default_factory=list)
     diagnostics: list[DiagnosticItem] = Field(default_factory=list)
 

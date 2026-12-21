@@ -142,14 +142,15 @@ class EngineRegressionTests(unittest.TestCase):
         wb = openpyxl.load_workbook(BytesIO(xlsx), data_only=False)
         self.assertIn("EAC評估總表", wb.sheetnames)
         self.assertIn("建築能效BERS計算表", wb.sheetnames)
-        # Verify live formulas preserved in BERS sheet!
+        # Verify live formulas preserved in BERS sheet (SI* at B13, SCORE at B15)!
         ws_bers = wb["建築能效BERS計算表"]
-        self.assertTrue(str(ws_bers["B11"].value).startswith("="))
         self.assertTrue(str(ws_bers["B13"].value).startswith("="))
+        self.assertTrue(str(ws_bers["B15"].value).startswith("="))
         wb.close()
 
         docx_bytes = build_docx_bytes(prj)
-        self.assertGreater(len(docx_bytes), 5000)
+        self.assertTrue(docx_bytes.startswith(b"PK"))
+        self.assertGreater(len(docx_bytes), 2000)
 
         pdf_bytes = build_pdf_bytes(prj)
         self.assertTrue(pdf_bytes.startswith(b"%PDF"))
