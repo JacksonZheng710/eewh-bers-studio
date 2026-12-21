@@ -182,10 +182,11 @@ class HypothesisPropertyTests(unittest.TestCase):
         hpc_kw=st.floats(min_value=0.0, max_value=40.0, allow_nan=False, allow_infinity=False),
         weight_c=st.floats(min_value=0.0, max_value=0.3, allow_nan=False, allow_infinity=False),
         pv_kwh=st.floats(min_value=0.0, max_value=50000.0, allow_nan=False, allow_infinity=False),
+        gamma=st.floats(min_value=0.0, max_value=0.20, allow_nan=False, allow_infinity=False),
         bonus=st.floats(min_value=0.0, max_value=10.0, allow_nan=False, allow_infinity=False),
         ur=st.floats(min_value=0.7, max_value=1.0, allow_nan=False, allow_infinity=False),
     )
-    def test_prop02_excel_live_formulas_match_python_engine(self, elevator_ef, hpc_kw, weight_c, pv_kwh, bonus, ur) -> None:
+    def test_prop02_excel_live_formulas_match_python_engine(self, elevator_ef, hpc_kw, weight_c, pv_kwh, gamma, bonus, ur) -> None:
         prj = create_demo_project()
         prj.meta.elevatorEf = round(elevator_ef, 3)
         prj.meta.hotWaterHpcKw = round(hpc_kw, 2)
@@ -193,6 +194,7 @@ class HypothesisPropertyTests(unittest.TestCase):
         prj.meta.ur = round(ur, 2)
         scn = prj.scenarios[1]
         scn.extras.pvAnnualKwh = round(pv_kwh, 1)
+        scn.extras.renewableBonusFactor = round(gamma, 4)
         scn.extras.renewableBonusScore = round(bonus, 2)
 
         calc = calculate_all_scenarios(prj)

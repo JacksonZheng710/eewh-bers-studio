@@ -51,6 +51,9 @@ class SpaceItem(BaseModel):
     zoneCode: str = "B2_OFFICE"
     isAirConditioned: bool = True
     isExempt: bool = False
+    aeuiOverride: float | None = Field(default=None, ge=0.0)
+    leuiOverride: float | None = Field(default=None, ge=0.0)
+    eeuiOverride: float | None = Field(default=None, ge=0.0)
     designCoolingLoadKw: float | None = None
     sourceTag: str = "manual"
     geometryPolygon: list[list[float]] | None = None
@@ -185,6 +188,7 @@ class EnvelopeConfig(BaseModel):
 
 class ExtrasConfig(BaseModel):
     pvAnnualKwh: float = Field(default=0.0, ge=0.0)
+    renewableBonusFactor: float = Field(default=0.0, ge=0.0, le=0.5)  # 再生能源優惠係數 γ (SCORE × (1+γ))
     renewableBonusScore: float = Field(default=0.0, ge=0.0, le=15.0)
     notes: str = ""
 

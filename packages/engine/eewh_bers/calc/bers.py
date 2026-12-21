@@ -27,7 +27,7 @@ def _hash_shared(project: Project) -> bytes:
         ENGINE_VERSION, project.assessmentMode, project.rulesetId,
         m.projectName, m.city, m.buildingType, m.ur, m.cfe, m.beta1,
         m.weightA, m.weightB, m.weightC, m.es, m.elevatorEf, m.hotWaterHpcKw, m.ehwe,
-        [(s.id, s.floor, s.name, s.count, s.areaM2, s.zoneCode, s.isAirConditioned, s.isExempt) for s in project.spaces],
+        [(s.id, s.floor, s.name, s.count, s.areaM2, s.zoneCode, s.isAirConditioned, s.isExempt, s.aeuiOverride, s.leuiOverride, s.eeuiOverride) for s in project.spaces],
     )
     return hashlib.blake2b(repr(shared).encode("utf-8"), digest_size=8).digest()
 
@@ -48,7 +48,7 @@ def compute_scenario_input_hash(project: Project, scenario: Scenario, *, shared_
         env.mode, env.direct.eevValue, env.direct.envload, env.direct.req, env.direct.sourceNote,
         env.simplified.roofAreaM2, env.simplified.roofUValue, env.simplified.wallAreaM2,
         env.simplified.windowAreaM2, env.simplified.windowShgc, env.simplified.shadingFactorKi,
-        scenario.extras.pvAnnualKwh, scenario.extras.renewableBonusScore,
+        scenario.extras.pvAnnualKwh, scenario.extras.renewableBonusFactor, scenario.extras.renewableBonusScore,
     )
     return hashlib.blake2b(repr(payload).encode("utf-8"), digest_size=8).hexdigest()
 
@@ -72,7 +72,7 @@ def _calc_lighting(entries: list[LightingEntry], eval_area: float, baseline_watt
     total_w = sum(e.wattsPerUnit * e.quantity for e in entries)
     eff_w = sum(e.wattsPerUnit * e.quantity * e.controlFactor for e in entries)
     avg_lpd = round(total_w / eff_area, 2)
-    el = round(max(0.20, min(2.0, eff_w / eff_base_w)), 3) if eff_base_w > 0 else 1.0
+    el = round(max(0.40, min(2.0, eff_w / eff_base_w)), 3) if eff_base_w > 0 else 1.0
     if el > 1.0:
         diags.append(DiagnosticItem(id="diag_lgt_high", severity="warning", module="lighting", message=f"目前照明效率 EL = {el:.3f} 高於基準 1.00（平均 LPD {avg_lpd:.2f} vs 基準 {base_lpd:.2f} W/m²）。"))
     provs.append(FormulaProvenance(
@@ -131,9 +131,9 @@ def calculate_scenario(project: Project, scenario: Scenario, *, precomputed_hash
             if zb is None:
                 diags.append(DiagnosticItem(id=f"diag_spc_zone_{s.id}", severity="error", module="spaces", targetId=s.id, field="zoneCode", message=f"空間「{s.name}」尚未指定有效耗能分區。"))
                 zb = default_zb
-            aeui_sum += a * zb.aeui
-            leui_sum += a * zb.leui
-            eeui_sum += a * zb.eeui
+            aeui_sum += a * (s.aeuiOverride if s.aeuiOverride is not None else zb.aeui)
+            leui_sum += a * (s.leuiOverride if s.leuiOverride is not None else zb.leui)
+            eeui_sum += a * (s.eeuiOverride if s.eeuiOverride is not None else zb.eeui)
             base_lgt_w += a * zb.lpd_base
 
     if eval_area <= 0:
@@ -169,7 +169,7 @@ def calculate_scenario(project: Project, scenario: Scenario, *, precomputed_hash
         si_formula = "a×(EAC - EEV×Es) + b×EL"
 
     base_score = (50.0 + 40.0 * (0.8 - si_star) / 0.3) if si_star <= 0.8 else (50.0 * (2.0 - si_star) / 1.2)
-    score = max(0.0, min(100.0, base_score + scenario.extras.renewableBonusScore))
+    score = max(0.0, min(100.0, base_score * (1.0 + scenario.extras.renewableBonusFactor) + scenario.extras.renewableBonusScore))
     eui_raw = (euig + (50.0 - score) * (euimax - euig) / 50.0) if score <= 50.0 else (euig - (score - 50.0) * (euig - euin) / 40.0)
     pv_offset = (scenario.extras.pvAnnualKwh / eval_area) if (scenario.extras.pvAnnualKwh > 0 and eval_area > 0) else 0.0
     eui_star = max(0.0, eui_raw - pv_offset)

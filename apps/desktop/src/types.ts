@@ -15,7 +15,8 @@ export interface BuildingMeta {
 export interface SpaceItem {
   id: string; floor: string; name: string; count: number; areaM2: number;
   ceilingHeightM: number; zoneCode: string; isAirConditioned: boolean;
-  isExempt: boolean; designCoolingLoadKw?: number | null; sourceTag: string;
+  isExempt: boolean; aeuiOverride?: number | null; leuiOverride?: number | null; eeuiOverride?: number | null;
+  designCoolingLoadKw?: number | null; sourceTag: string;
 }
 
 export interface ChillerUnit {
@@ -66,7 +67,7 @@ export interface EnvelopeConfig {
   simplified: { roofAreaM2: number; roofUValue: number; wallAreaM2: number; windowAreaM2: number; windowShgc: number; shadingFactorKi: number };
 }
 
-export interface ExtrasConfig { pvAnnualKwh: number; renewableBonusScore: number; notes: string; }
+export interface ExtrasConfig { pvAnnualKwh: number; renewableBonusFactor: number; renewableBonusScore: number; notes: string; }
 export interface FormulaProvenance { metric: string; label: string; value: number; unit: string; formula: string; substituted: string; citation: string; }
 export interface DiagnosticItem { id: string; severity: 'error' | 'warning' | 'info'; module: string; targetId?: string | null; field?: string | null; message: string; }
 

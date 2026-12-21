@@ -142,10 +142,10 @@ class EngineRegressionTests(unittest.TestCase):
         wb = openpyxl.load_workbook(BytesIO(xlsx), data_only=False)
         self.assertIn("EAC評估總表", wb.sheetnames)
         self.assertIn("建築能效BERS計算表", wb.sheetnames)
-        # Verify live formulas preserved in BERS sheet (SI* at B13, SCORE at B15)!
+        # Verify live formulas preserved in BERS sheet (SI* at B13, SCORE at B16)!
         ws_bers = wb["建築能效BERS計算表"]
         self.assertTrue(str(ws_bers["B13"].value).startswith("="))
-        self.assertTrue(str(ws_bers["B15"].value).startswith("="))
+        self.assertTrue(str(ws_bers["B16"].value).startswith("="))
         wb.close()
 
         docx_bytes = build_docx_bytes(prj)
@@ -203,6 +203,49 @@ class EngineRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(res.score, 83.3, delta=0.3)
         self.assertEqual(res.grade, "1")
         self.assertAlmostEqual(res.euiStar, 36.95, delta=0.1)
+
+    def test_golden_el_floor_and_multizone_elevator_pv_gamma(self) -> None:
+        """Anonymized golden regressions for EL>=0.40 floor & multi-zone + EF + renewable factor gamma."""
+        from eewh_bers.models import (
+            BuildingMeta, ChillerUnit, EnvelopeConfig, EnvelopeDirectInput, ExtrasConfig,
+            HvacConfig, LightingEntry, Project, Scenario, SpaceItem,
+        )
+        # Case A: EL statutory floor = 0.40 even when raw W/baseW < 0.30
+        scn_a = Scenario(
+            name="ElFloor",
+            hvac=HvacConfig(centralServedAreaM2=1526.4, chillers=[ChillerUnit(tag="C1", chillerType="水冷變頻螺旋", capacityUsrt=149.8, cop=6.0, copciOverride=5.0, htFactor=1.1, inputPowerKw=87.9)]),
+            lighting=[LightingEntry(spaceName="Z1", fixtureModel="LED", wattsPerUnit=4200.0, quantity=1, sampledAreaM2=1000.0, lpdBaseOverride=15.0)],
+            envelope=EnvelopeConfig(mode="direct_input", direct=EnvelopeDirectInput(eevValue=0.20)),
+        )
+        prj_a = Project(rulesetId="eberse_2024", meta=BuildingMeta(projectName="AnonElFloor", ur=0.80, es=0.06), spaces=[SpaceItem(floor="1F", name="Off", areaM2=3018.4, zoneCode="B2_OFFICE")], scenarios=[scn_a], activeScenarioId=scn_a.id)
+        ra = calculate_all_scenarios(prj_a).scenarios[0].result
+        assert ra is not None
+        self.assertAlmostEqual(ra.elFinal, 0.400, places=3)
+
+        # Case B: Multi-zone EUI override + elevator EF=0.05 + renewable factor gamma=0.029 -> SCORE 92.9 (1+)
+        scn_b = Scenario(
+            name="MultiZonePV",
+            hvac=HvacConfig(centralServedAreaM2=5207.0, chillers=[ChillerUnit(tag="C1", chillerType="水冷離心", capacityUsrt=322.1, cop=round(5.6 / 0.568, 4), copciOverride=5.6, htFactor=1.0, inputPowerKw=200.0, towerPowerKw=0.0)]),
+            lighting=[LightingEntry(spaceName="All", fixtureModel="LED", wattsPerUnit=round(0.453 * 15.0 * 9568.22, 1), quantity=1, sampledAreaM2=9568.22, lpdBaseOverride=15.0)],
+            envelope=EnvelopeConfig(mode="direct_input", direct=EnvelopeDirectInput(eevValue=0.50)),
+            extras=ExtrasConfig(renewableBonusFactor=0.029),
+        )
+        prj_b = Project(
+            rulesetId="eberse_2024",
+            meta=BuildingMeta(projectName="AnonMultiZonePV", ur=1.0, beta1=0.494, cfe=0.90, es=0.05, elevatorEf=0.05),
+            spaces=[
+                SpaceItem(floor="1F", name="Z1", areaM2=2836.61, zoneCode="D2_LIBRARY", aeuiOverride=46.3, leuiOverride=27.7, eeuiOverride=18.5),
+                SpaceItem(floor="2F", name="Z2", areaM2=6418.17, zoneCode="D3_SCHOOL", aeuiOverride=45.2, leuiOverride=39.0, eeuiOverride=26.0),
+                SpaceItem(floor="3F", name="Z3", areaM2=313.44, zoneCode="D3_SCHOOL", aeuiOverride=23.0, leuiOverride=22.0, eeuiOverride=9.0),
+            ],
+            scenarios=[scn_b], activeScenarioId=scn_b.id,
+        )
+        rb = calculate_all_scenarios(prj_b).scenarios[0].result
+        assert rb is not None
+        self.assertAlmostEqual(rb.siStar, 0.498, delta=0.002)
+        self.assertAlmostEqual(rb.score, 92.9, delta=0.1)
+        self.assertEqual(rb.grade, "1+")
+        self.assertAlmostEqual(rb.euiStar, 64.18, delta=0.05)
 
 
 if __name__ == "__main__":
