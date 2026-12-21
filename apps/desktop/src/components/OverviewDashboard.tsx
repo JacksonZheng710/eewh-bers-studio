@@ -9,6 +9,25 @@ const SCALE = [
   ['1', 10, 'var(--bers-1-bg)'], ['1+', 10, 'var(--bers-1plus-bg)'],
 ] as const;
 
+const RingGauge: React.FC<{ value: number; max: number; color?: string }> = ({ value, max, color = 'var(--color-primary)' }) => {
+  const r = 20;
+  const circ = 2 * Math.PI * r;
+  const pct = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  return (
+    <svg width="52" height="52" viewBox="0 0 52 52" style={{ flexShrink: 0 }} aria-hidden="true">
+      <circle cx="26" cy="26" r={r} fill="none" stroke="var(--color-border)" strokeWidth="5" />
+      <circle
+        cx="26" cy="26" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round"
+        strokeDasharray={circ} strokeDashoffset={circ * (1 - pct)}
+        transform="rotate(-90 26 26)" style={{ transition: 'stroke-dashoffset 320ms ease' }}
+      />
+      <text x="26" y="29" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--color-foreground)" fontFamily="var(--font-mono)">
+        {Math.round(pct * 100)}%
+      </text>
+    </svg>
+  );
+};
+
 export const OverviewDashboard: React.FC<{
   project: Project; scenario: Scenario; comparisons: ScenarioComparison[]; onInspectMetric: (p: FormulaProvenance) => void;
 }> = ({ project, scenario, comparisons, onInspectMetric }) => {
@@ -31,43 +50,59 @@ export const OverviewDashboard: React.FC<{
           <h3 className="card-title"><BarChart3 size={17} />建築能效分級尺規（{scenario.name}）</h3>
           <span className="grade-badge" style={{ background: gradeColor(res.grade) }}>{res.gradeLabel} · {res.score.toFixed(1)} 分</span>
         </div>
-        <div style={{ position: 'relative', paddingTop: 24 }}>
-          <div className="mono" style={{ position: 'absolute', left: `${Math.max(2, Math.min(98, res.score))}%`, top: 0, transform: 'translateX(-50%)', fontSize: 12, fontWeight: 700 }}>▼ {res.score.toFixed(1)}</div>
-          <div style={{ display: 'flex', height: 26, borderRadius: 6, overflow: 'hidden', border: '1px solid var(--color-border)' }}>
-            {SCALE.map(([g, w, c]) => <div key={g} style={{ width: `${w}%`, background: c, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11.5, fontWeight: 700 }}>{g}</div>)}
+        <div style={{ position: 'relative', paddingTop: 28 }}>
+          <div className="ruler-pointer mono" style={{ left: `${Math.max(4, Math.min(96, res.score))}%` }}>{res.score.toFixed(1)} 分</div>
+          <div style={{ display: 'flex', height: 28, borderRadius: 7, overflow: 'hidden', border: '1px solid var(--color-border)', boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.12)' }}>
+            {SCALE.map(([g, w, c]) => (
+              <div key={g} style={{ width: `${w}%`, background: c, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11.5, fontWeight: 700, opacity: res.grade === g ? 1 : 0.82 }}>
+                {g}
+              </div>
+            ))}
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: 12.5, color: 'var(--color-muted-foreground)', flexWrap: 'wrap', gap: 8 }}>
-            <span>{res.pointsToNextGrade != null ? `距離升級至第 ${res.nextGrade} 級尚差 ${res.pointsToNextGrade.toFixed(1)} 分` : '已達最高 1+ 級（近零碳建築）！'}</span>
-            <span className="mono">EUI* {res.euiStar.toFixed(2)} ｜ CEI* {res.ceiStar.toFixed(2)} ｜ TEUI {res.teui.toFixed(2)}</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, fontSize: 12.5, alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <span className={res.pointsToNextGrade == null ? 'badge-ok' : 'badge-warn'}>
+              {res.pointsToNextGrade != null ? `距離升級至第 ${res.nextGrade} 級尚差 ${res.pointsToNextGrade.toFixed(1)} 分` : '已達最高 1+ 級（近零碳建築）'}
+            </span>
+            <span className="mono" style={{ color: 'var(--color-muted-foreground)' }}>EUI* {res.euiStar.toFixed(2)} ｜ CEI* {res.ceiStar.toFixed(2)} ｜ TEUI {res.teui.toFixed(2)}</span>
           </div>
         </div>
       </div>
 
       <div className="card">
         <div className="card-header">
-          <h3 className="card-title">綠建築空調系統得分（EEWH 2023 RS42 / GF Ren2 & 2026 RS3）</h3>
-          <span className={res.eacPass ? 'badge-ok' : 'badge-warn'}>類別：{project.meta.eewhCategory}</span>
+          <h3 className="card-title">綠建築空調系統得分（EEWH RS42 / GF Ren2 & 2026 RS3）</h3>
+          <span className={res.eacPass ? 'badge-ok' : 'badge-warn'}>類別：{project.meta.eewhCategory} ｜ {project.rulesetId}</span>
         </div>
-        <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))' }}>
-          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
-            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>2023 RS42（依總 EAC）</div>
-            <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--color-primary)' }}>{res.rs42ByEac.toFixed(3)} <span style={{ fontSize: 12 }}>/ {res.rs42Max.toFixed(1)} 分</span></div>
-            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>分系統加權：{res.rs42Weighted.toFixed(3)} 分{res.gfRen2 != null ? ` ｜ Ren2=${res.gfRen2.toFixed(4)}` : ''}</div>
+        <div className="stat-grid">
+          <div className="stat-card">
+            <div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>RS42 系統得分（依總 EAC）</div>
+              <div className="mono" style={{ fontSize: 21, fontWeight: 700, color: 'var(--color-primary)' }}>{res.rs42ByEac.toFixed(3)} <span style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>/ {res.rs42Max.toFixed(1)}</span></div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>分系統加權 {res.rs42Weighted.toFixed(3)}{res.gfRen2 != null ? ` ｜ Ren2=${res.gfRen2.toFixed(4)}` : ''}</div>
+            </div>
+            <RingGauge value={res.rs42ByEac} max={res.rs42Max} />
           </div>
-          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
-            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>2026 EEWH 能效得分 RS3</div>
-            <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>{res.rs3Bers2026.toFixed(2)} <span style={{ fontSize: 12 }}>/ {res.rs3Max.toFixed(0)} 分</span></div>
-            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>由 BERS SCORE {res.score.toFixed(1)} 分換算</div>
+          <div className="stat-card tone-info">
+            <div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>2026 EEWH 能效得分 RS3</div>
+              <div className="mono" style={{ fontSize: 21, fontWeight: 700 }}>{res.rs3Bers2026.toFixed(2)} <span style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>/ {res.rs3Max.toFixed(0)}</span></div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>由 SCORE {res.score.toFixed(1)} 分換算</div>
+            </div>
+            <RingGauge value={res.rs3Bers2026} max={res.rs3Max} color="var(--status-info-fg)" />
           </div>
-          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
-            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>冰機服務面積比 Acs</div>
-            <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>{res.acsM2PerUsrt != null ? `${res.acsM2PerUsrt.toFixed(2)}` : '—'} <span style={{ fontSize: 12 }}>m²/RT</span></div>
-            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>總裝機 {res.totalChillerUsrt.toFixed(1)} USRT</div>
+          <div className="stat-card tone-muted">
+            <div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>冰機服務面積比 Acs</div>
+              <div className="mono" style={{ fontSize: 21, fontWeight: 700 }}>{res.acsM2PerUsrt != null ? `${res.acsM2PerUsrt.toFixed(2)}` : '—'} <span style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>m²/RT</span></div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>總裝機 {res.totalChillerUsrt.toFixed(1)} USRT</div>
+            </div>
           </div>
-          <div style={{ padding: 10, borderRadius: 6, background: 'var(--color-muted)' }}>
-            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>主機容量合理性 HSC</div>
-            <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: res.hscPass === false ? 'var(--status-warn-fg)' : undefined }}>{res.hscRatio != null ? res.hscRatio.toFixed(3) : '—'} <span style={{ fontSize: 12 }}>≤ {res.hscLimit.toFixed(2)}</span></div>
-            <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>{res.hscPass == null ? '未填設計負荷' : (res.hscPass ? '檢核合格' : '偏高，建議檢核')}</div>
+          <div className={`stat-card ${res.hscPass === false ? 'tone-warn' : ''}`}>
+            <div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>主機容量合理性 HSC</div>
+              <div className="mono" style={{ fontSize: 21, fontWeight: 700, color: res.hscPass === false ? 'var(--status-warn-fg)' : undefined }}>{res.hscRatio != null ? res.hscRatio.toFixed(3) : '—'} <span style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>≤ {res.hscLimit.toFixed(2)}</span></div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>{res.hscPass == null ? '未填設計負荷' : (res.hscPass ? '檢核合格' : '偏高，建議檢核')}</div>
+            </div>
           </div>
         </div>
       </div>

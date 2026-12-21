@@ -2,12 +2,15 @@
 /* Source of truth: design-system/eewh-bers-studio/MASTER.md & tokens.json */
 
 :root {
-  /* Surfaces */
-  --color-background: #F8FAFC;
+  /* 3-Tier Surface Depth (Canvas -> Rail -> Elevated Card) */
+  --color-background: #F1F5F9;
+  --color-rail: #F8FAFC;
   --color-card: #FFFFFF;
   --color-card-foreground: #0F172A;
-  --color-muted: #F1F5F9;
+  --color-muted: #EEF2F6;
   --color-muted-foreground: #475569;
+  --color-row-alt: #FAFBFD;
+  --color-glass: rgba(255, 255, 255, 0.86);
 
   /* Brand & Actions (Emerald Green — distinct from PASC-TW Panasonic Blue) */
   --color-primary: #047857;
@@ -69,18 +72,21 @@
   --drawer-width: 380px;
   --row-height: 36px;
 
-  /* Elevation */
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 4px 10px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 12px 24px rgba(15, 23, 42, 0.12);
+  /* Elevation (Hairline + Soft Ambient Shadow) */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 14px 30px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
 }
 
 :root[data-theme="dark"] {
-  --color-background: #0F172A;
-  --color-card: #1B2336;
+  --color-background: #0B1120;
+  --color-rail: #111827;
+  --color-card: #182235;
   --color-card-foreground: #F8FAFC;
-  --color-muted: #272F42;
+  --color-muted: #222D42;
   --color-muted-foreground: #94A3B8;
+  --color-row-alt: rgba(255, 255, 255, 0.025);
+  --color-glass: rgba(17, 24, 39, 0.86);
 
   --color-primary: #22C55E;
   --color-primary-hover: #4ADE80;
