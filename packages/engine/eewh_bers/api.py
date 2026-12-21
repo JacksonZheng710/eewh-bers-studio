@@ -81,11 +81,17 @@ class ExportReq(BaseModel):
     scenarioId: str | None = None
     outputDir: str
     formats: list[str] = ["xlsx", "docx", "pdf"]
+    excelProfile: str = "ebers_official"
+    docxProfile: str = "ebers_application_official"
+    customExcelTemplatePath: str | None = None
+    customDocxTemplatePath: str | None = None
 
 
 class DownloadReq(BaseModel):
     project: Project
     scenarioId: str | None = None
+    templateProfile: str | None = None
+    customTemplatePath: str | None = None
 
 
 @app.get("/health")
@@ -156,7 +162,14 @@ def post_export(req: ExportReq) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = _safe(f"{req.project.meta.projectName}_{req.project.meta.revisionLabel}")
     calc = calculate_all_scenarios(req.project)
-    files = {fmt: str(_EXPORTERS[fmt](calc, _unique(out_dir, stem, fmt), req.scenarioId)) for fmt in req.formats if fmt in _EXPORTERS}
+    files: dict[str, str] = {}
+    for fmt in req.formats:
+        if fmt == "xlsx":
+            files[fmt] = str(export_excel_file(calc, _unique(out_dir, stem, "xlsx"), req.scenarioId, template_profile=req.excelProfile, custom_template_path=req.customExcelTemplatePath))
+        elif fmt == "docx":
+            files[fmt] = str(export_docx_file(calc, _unique(out_dir, stem, "docx"), req.scenarioId, template_profile=req.docxProfile, custom_template_path=req.customDocxTemplatePath))
+        elif fmt == "pdf":
+            files[fmt] = str(export_pdf_file(calc, _unique(out_dir, stem, "pdf"), req.scenarioId))
     return {"outputDir": str(out_dir), "files": files}
 
 
@@ -164,4 +177,12 @@ def post_export(req: ExportReq) -> dict[str, Any]:
 def post_export_download(fmt: str, req: DownloadReq) -> Response:
     if fmt not in _BUILDERS:
         raise HTTPException(status_code=400, detail=f"不支援的格式：{fmt}")
-    return Response(content=_BUILDERS[fmt](req.project, req.scenarioId), media_type=_MIME[fmt], headers={"Content-Disposition": f'attachment; filename="eewh_bers_report.{fmt}"'})
+    if fmt == "xlsx":
+        prof = req.templateProfile or ("eewh_2023_official" if req.project.assessmentMode == "eac_only" else "ebers_official")
+        raw = build_excel_bytes(req.project, req.scenarioId, template_profile=prof, custom_template_path=req.customTemplatePath)
+    elif fmt == "docx":
+        prof = req.templateProfile or ("hvac_appendix_official" if req.project.assessmentMode == "eac_only" else "ebers_application_official")
+        raw = build_docx_bytes(req.project, req.scenarioId, template_profile=prof, custom_template_path=req.customTemplatePath)
+    else:
+        raw = build_pdf_bytes(req.project, req.scenarioId)
+    return Response(content=raw, media_type=_MIME[fmt], headers={"Content-Disposition": f'attachment; filename="eewh_bers_report.{fmt}"'})

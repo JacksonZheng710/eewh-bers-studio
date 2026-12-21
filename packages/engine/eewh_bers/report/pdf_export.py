@@ -66,9 +66,9 @@ def build_pdf_bytes(project: Project, scenario_id: str | None = None) -> bytes:
 
     story: list = [
         Paragraph(prj.meta.projectName, st_title),
-        Paragraph(f"建築能效評估暨空調 EAC 計算報告｜{rs['label']}｜方案：{scn.name}（{prj.meta.revisionLabel}）", st_body),
-        Spacer(1, 5 * mm),
-        Paragraph("一、建築能效與空調 EAC 核心指標總覽", st_h2),
+        Paragraph(f"建築能效評估暨綠建築空調 EAC/RS42 計算報告｜{rs['label']}｜方案：{scn.name}（{prj.meta.revisionLabel}）", st_body),
+        Spacer(1, 4 * mm),
+        Paragraph("一、建築能效與空調 EAC / RS42 核心指標總覽（C-1 摘要）", st_h2),
         mk_table([
             ["核心指標", "計算結果", "基準／說明"],
             ["建築能效等級 / SCORE", f"{res.gradeLabel}（{res.score:.1f} 分）", f"距上一級差 {res.pointsToNextGrade} 分" if res.pointsToNextGrade is not None else "已達最高 1+ 級"],
@@ -81,6 +81,24 @@ def build_pdf_bytes(project: Project, scenario_id: str | None = None) -> bytes:
             ["評估面積 AFe / 空調面積", f"{res.evaluatedAreaM2:,.1f} / {res.acAreaM2:,.1f} m²", f"總樓地板面積 {res.totalFloorAreaM2:,.1f} m²"],
         ], [52 * mm, 56 * mm, 72 * mm]),
     ]
+
+    if prj.assessmentMode == "bers_full":
+        euin, euig, euimax = res.euin, res.euig, res.euimax
+        grade_rows = [
+            ["勾選", "等級", "能效得分", "EUI 門檻基準值 (kWh/m²·yr)"],
+            ["■" if res.grade == "1+" else "□", "1+ 級", "90 ~ 100", f"≤ EUIn = {euin:.2f}"],
+            ["■" if res.grade == "1" else "□", "1 級", "80 ~ <90", f"≤ {euin + 0.25*(euig-euin):.2f}"],
+            ["■" if res.grade == "2" else "□", "2 級", "70 ~ <80", f"≤ {euin + 0.50*(euig-euin):.2f}"],
+            ["■" if res.grade == "3" else "□", "3 級", "60 ~ <70", f"≤ {euin + 0.75*(euig-euin):.2f}"],
+            ["■" if res.grade == "4" else "□", "4 級", "50 ~ <60", f"≤ EUIg = {euig:.2f}"],
+            ["■" if res.grade == "5" else "□", "5 級", "40 ~ <50", f"≤ {euig + 0.20*(euimax-euig):.2f}"],
+            ["■" if res.grade == "6" else "□", "6 級", "20 ~ <40", f"≤ {euig + 0.60*(euimax-euig):.2f}"],
+            ["■" if res.grade == "7" else "□", "7 級", "0 ~ <20", f"> EUImax = {euimax:.2f}"],
+        ]
+        story.extend([
+            Paragraph("二、建築能效分級評估計分表（對齊官方 D-1 格式）", st_h2),
+            mk_table(grade_rows, [16 * mm, 24 * mm, 35 * mm, 105 * mm]),
+        ])
 
     if len(prj.scenarios) >= 2:
         other = prj.scenarios[0] if scn.id != prj.scenarios[0].id else prj.scenarios[1]

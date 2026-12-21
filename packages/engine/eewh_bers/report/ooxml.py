@@ -17,7 +17,10 @@ from eewh_bers.models import Project, Scenario
 from eewh_bers.rulesets.registry import EEWH_RS42_RULES, SAVING_TECH_RULES, ZONE_BENCHMARKS, get_ruleset, lookup_chiller_copci
 
 
-_COLS = tuple("" if i == 0 else chr(64 + i) for i in range(27))
+_COLS = tuple(
+    "" if i == 0 else (chr(64 + i) if i <= 26 else chr(64 + (i - 1) // 26) + chr(65 + (i - 1) % 26))
+    for i in range(60)
+)
 
 
 def _resolve_scenario(project: Project, scenario_id: str | None) -> tuple[Project, Scenario]:
@@ -70,7 +73,7 @@ _XLSX_STYLES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </styleSheet>"""
 
 
-def _render_xlsx_sheet(rows: list[tuple[int, int, list[Any]]]) -> bytes:
+def _render_xlsx_sheet(rows: list[tuple[int, int, list[Any]]], merges: list[str] | None = None) -> bytes:
     """Render rows of (row_index, style_id, values) into SpreadsheetML worksheet XML."""
     parts = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -95,11 +98,15 @@ def _render_xlsx_sheet(rows: list[tuple[int, int, list[Any]]]) -> bytes:
             else:
                 append(f'<c r="{ref}" s="{style_id}" t="inlineStr"><is><t>{escape(str(val))}</t></is></c>')
         append("</row>")
-    append('</sheetData><pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/></worksheet>')
+    append("</sheetData>")
+    if merges:
+        mtags = "".join(f'<mergeCell ref="{escape(m)}"/>' for m in merges)
+        append(f'<mergeCells count="{len(merges)}">{mtags}</mergeCells>')
+    append('<pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/></worksheet>')
     return "".join(parts).encode("utf-8")
 
 
-def _package_xlsx(sheets: list[tuple[str, list[tuple[int, int, list[Any]]]]]) -> bytes:
+def _package_xlsx(sheets: list[tuple[str, list[tuple[int, int, list[Any]]]] | tuple[str, list[tuple[int, int, list[Any]]], list[str]]]) -> bytes:
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         overrides = "".join(
@@ -123,7 +130,7 @@ def _package_xlsx(sheets: list[tuple[str, list[tuple[int, int, list[Any]]]]]) ->
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
             "</Relationships>",
         )
-        sheet_tags = "".join(f'<sheet name="{escape(nm)}" sheetId="{i}" r:id="rId{i}"/>' for i, (nm, _) in enumerate(sheets, start=1))
+        sheet_tags = "".join(f'<sheet name="{escape(s[0])}" sheetId="{i}" r:id="rId{i}"/>' for i, s in enumerate(sheets, start=1))
         zf.writestr(
             "xl/workbook.xml",
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -141,12 +148,29 @@ def _package_xlsx(sheets: list[tuple[str, list[tuple[int, int, list[Any]]]]]) ->
             f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rel_tags}</Relationships>',
         )
         zf.writestr("xl/styles.xml", _XLSX_STYLES)
-        for i, (_, rows) in enumerate(sheets, start=1):
-            zf.writestr(f"xl/worksheets/sheet{i}.xml", _render_xlsx_sheet(rows))
+        for i, s in enumerate(sheets, start=1):
+            rows = s[1]
+            merges = s[2] if len(s) > 2 else None
+            zf.writestr(f"xl/worksheets/sheet{i}.xml", _render_xlsx_sheet(rows, merges=merges))
     return buf.getvalue()
 
 
-def build_excel_bytes(project: Project, scenario_id: str | None = None) -> bytes:
+def build_excel_bytes(
+    project: Project,
+    scenario_id: str | None = None,
+    *,
+    template_profile: str = "studio_standard",
+    custom_template_path: str | None = None,
+) -> bytes:
+    if custom_template_path:
+        from eewh_bers.report.official_templates import inject_custom_xlsx_template
+        return inject_custom_xlsx_template(custom_template_path, project, scenario_id)
+    if template_profile == "eewh_2023_official":
+        from eewh_bers.report.official_templates import build_eewh_14sheet_xlsx
+        return build_eewh_14sheet_xlsx(project, scenario_id)
+    if template_profile == "ebers_official":
+        from eewh_bers.report.official_templates import build_ebers_3sheet_xlsx
+        return build_ebers_3sheet_xlsx(project, scenario_id)
     prj, scn = _resolve_scenario(project, scenario_id)
     res = scn.result
     assert res is not None
@@ -341,13 +365,74 @@ def build_excel_bytes(project: Project, scenario_id: str | None = None) -> bytes
 # ==============================================================================
 # Direct WordprocessingML (.docx) Builder (~300x faster than python-docx O(R^2) tables)
 # ==============================================================================
-def _wp(text: str, *, bold: bool = False, size_hp: int = 21, color: str = "0F172A") -> str:
+def _wp(text: str, *, bold: bool = False, size_hp: int = 21, color: str = "0F172A", align: str | None = None) -> str:
     b = "<w:b/>" if bold else ""
+    ppr = f'<w:pPr><w:jc w:val="{align}"/></w:pPr>' if align else ""
     return (
-        f'<w:p><w:r><w:rPr><w:rFonts w:ascii="Microsoft JhengHei" w:eastAsia="Microsoft JhengHei"/>'
+        f'<w:p>{ppr}<w:r><w:rPr><w:rFonts w:ascii="Microsoft JhengHei" w:eastAsia="Microsoft JhengHei"/>'
         f'{b}<w:color w:val="{color}"/><w:sz w:val="{size_hp}"/></w:rPr>'
         f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>'
     )
+
+
+def _wpage_break() -> str:
+    return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+
+
+def _wtbl_official(rows: list[list[tuple[str, int, str | None, bool, str | None]]], *, width_dxa: int = 9800) -> str:
+    """Official Word table with gridSpan, shading, bold, and alignment per cell: (text, span, fill_hex, bold, align)."""
+    out = [
+        f'<w:tbl><w:tblPr><w:tblW w:w="{width_dxa}" w:type="dxa"/><w:tblBorders>'
+        '<w:top w:val="single" w:sz="6" w:color="334155"/><w:bottom w:val="single" w:sz="6" w:color="334155"/>'
+        '<w:left w:val="single" w:sz="6" w:color="334155"/><w:right w:val="single" w:sz="6" w:color="334155"/>'
+        '<w:insideH w:val="single" w:sz="4" w:color="94A3B8"/><w:insideV w:val="single" w:sz="4" w:color="94A3B8"/>'
+        "</w:tblBorders></w:tblPr>"
+    ]
+    ap = out.append
+    for row in rows:
+        ap("<w:tr>")
+        for text, span, fill, bold, align in row:
+            tcpr = []
+            if span > 1:
+                tcpr.append(f'<w:gridSpan w:val="{span}"/>')
+            if fill:
+                tcpr.append(f'<w:shd w:val="clear" w:fill="{fill}"/>')
+            tcpr_xml = f"<w:tcPr>{''.join(tcpr)}</w:tcPr>" if tcpr else ""
+            fg = "FFFFFF" if fill == "047857" else "0F172A"
+            ap(f"<w:tc>{tcpr_xml}{_wp(str(text), bold=bold, size_hp=19, color=fg, align=align)}</w:tc>")
+        ap("</w:tr>")
+    ap("</w:tbl><w:p/>")
+    return "".join(out)
+
+
+def _pack_docx(body: list[str]) -> bytes:
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        + "".join(body)
+        + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>'
+        "</w:body></w:document>"
+    ).encode("utf-8")
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            "</Types>",
+        )
+        zf.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            "</Relationships>",
+        )
+        zf.writestr("word/document.xml", doc_xml)
+    return buf.getvalue()
 
 
 def _wtbl(headers: list[str], rows: list[list[str]]) -> str:
@@ -371,7 +456,22 @@ def _wtbl(headers: list[str], rows: list[list[str]]) -> str:
     return "".join(out)
 
 
-def build_docx_bytes(project: Project, scenario_id: str | None = None) -> bytes:
+def build_docx_bytes(
+    project: Project,
+    scenario_id: str | None = None,
+    *,
+    template_profile: str = "studio_standard",
+    custom_template_path: str | None = None,
+) -> bytes:
+    if custom_template_path:
+        from eewh_bers.report.official_templates import inject_custom_docx_template
+        return inject_custom_docx_template(custom_template_path, project, scenario_id)
+    if template_profile == "ebers_application_official":
+        from eewh_bers.report.official_templates import build_ebers_application_docx
+        return build_ebers_application_docx(project, scenario_id)
+    if template_profile == "hvac_appendix_official":
+        from eewh_bers.report.official_templates import build_hvac_appendix_docx
+        return build_hvac_appendix_docx(project, scenario_id)
     prj, scn = _resolve_scenario(project, scenario_id)
     res = scn.result
     assert res is not None
@@ -437,43 +537,30 @@ def build_docx_bytes(project: Project, scenario_id: str | None = None) -> bytes:
         _wp("【附件 3】設備型錄、節能標章證明與專業技師簽章頁（預留補件區）", bold=True, color="475569"),
     ])
 
-    doc_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
-        + "".join(body)
-        + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>'
-        "</w:body></w:document>"
-    ).encode("utf-8")
-
-    buf = BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        zf.writestr(
-            "[Content_Types].xml",
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-            '<Default Extension="xml" ContentType="application/xml"/>'
-            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
-            "</Types>",
-        )
-        zf.writestr(
-            "_rels/.rels",
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
-            "</Relationships>",
-        )
-        zf.writestr("word/document.xml", doc_xml)
-    return buf.getvalue()
+    return _pack_docx(body)
 
 
-def export_excel_file(project: Project, output_path: Path, scenario_id: str | None = None) -> Path:
+def export_excel_file(
+    project: Project,
+    output_path: Path,
+    scenario_id: str | None = None,
+    *,
+    template_profile: str = "studio_standard",
+    custom_template_path: str | None = None,
+) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(build_excel_bytes(project, scenario_id=scenario_id))
+    output_path.write_bytes(build_excel_bytes(project, scenario_id=scenario_id, template_profile=template_profile, custom_template_path=custom_template_path))
     return output_path
 
 
-def export_docx_file(project: Project, output_path: Path, scenario_id: str | None = None) -> Path:
+def export_docx_file(
+    project: Project,
+    output_path: Path,
+    scenario_id: str | None = None,
+    *,
+    template_profile: str = "studio_standard",
+    custom_template_path: str | None = None,
+) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(build_docx_bytes(project, scenario_id=scenario_id))
+    output_path.write_bytes(build_docx_bytes(project, scenario_id=scenario_id, template_profile=template_profile, custom_template_path=custom_template_path))
     return output_path

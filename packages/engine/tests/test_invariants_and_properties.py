@@ -39,6 +39,74 @@ from eewh_bers.report.excel_export import build_excel_bytes
 from eewh_bers.report.pdf_export import build_pdf_bytes
 
 
+def _eval_wb_cell(wb, sheet_name: str, coord: str, cache: dict[tuple[str, str], float | str] | None = None) -> float | str:
+    """Recursive multi-sheet evaluator for official Excel formulas (cross-sheet refs, SUM, IF, MIN, MAX, ROUND)."""
+    if cache is None:
+        cache = {}
+    key = (sheet_name, coord.upper())
+    if key in cache:
+        return cache[key]
+    ws = wb[sheet_name]
+    raw = ws[coord].value
+    if raw is None or raw == "":
+        cache[key] = 0.0
+        return 0.0
+    if isinstance(raw, (int, float)):
+        cache[key] = float(raw)
+        return float(raw)
+    if not (isinstance(raw, str) and raw.startswith("=")):
+        cache[key] = str(raw)
+        return str(raw)
+
+    expr = raw[1:].strip()
+
+    def _col_to_idx(c: str) -> int:
+        n = 0
+        for ch in c:
+            n = n * 26 + (ord(ch) - 64)
+        return n
+
+    def _repl_sum(m: re.Match[str]) -> str:
+        c1, r1, c2, r2 = m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
+        total = 0.0
+        for rr in range(r1, r2 + 1):
+            for cc in range(_col_to_idx(c1), _col_to_idx(c2) + 1):
+                col_l = openpyxl.utils.get_column_letter(cc)
+                v = _eval_wb_cell(wb, sheet_name, f"{col_l}{rr}", cache)
+                total += float(v) if isinstance(v, (int, float)) else 0.0
+        return repr(total)
+
+    expr = re.sub(r"SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)", _repl_sum, expr)
+
+    def _repl_x_quoted(m: re.Match[str]) -> str:
+        sh, cell = m.group(1), m.group(2)
+        return repr(_eval_wb_cell(wb, sh, cell, cache))
+
+    expr = re.sub(r"'([^']+)'!([A-Z]+\d+)", _repl_x_quoted, expr)
+
+    def _repl_x_plain(m: re.Match[str]) -> str:
+        sh, cell = m.group(1), m.group(2)
+        return repr(_eval_wb_cell(wb, sh, cell, cache))
+
+    expr = re.sub(r"([\w\u4e00-\u9fff.\-()]+)!([A-Z]+\d+)", _repl_x_plain, expr)
+
+    def _repl_local(m: re.Match[str]) -> str:
+        return repr(_eval_wb_cell(wb, sheet_name, m.group(1), cache))
+
+    expr = re.sub(r"\b([A-Z]{1,2}\d+)\b", _repl_local, expr)
+    # Translate Excel operators & functions safely
+    expr = re.sub(r"(?<![<>!=])=(?!=)", "==", expr)
+    expr = expr.replace("MIN(", "min(").replace("MAX(", "max(").replace("ROUND(", "_xl_round(").replace("IF(", "_if(")
+    val = eval(
+        expr,
+        {"__builtins__": {}},
+        {"min": min, "max": max, "_xl_round": lambda x, d=0: round(float(x), int(d)), "_if": lambda c, a, b: a if c else b},
+    )
+    res_val = float(val) if isinstance(val, (int, float)) else str(val)
+    cache[key] = res_val
+    return res_val
+
+
 def _eval_excel_sheet_col_b(ws) -> dict[int, float]:
     """Minimal safe evaluator for numeric/formula cells in column B of 建築能效BERS計算表."""
     vals: dict[int, float] = {}
@@ -568,6 +636,89 @@ class HypothesisPropertyTests(unittest.TestCase):
         p_load = prj.model_copy(deep=True)
         p_load.meta.designCoolingLoadKw = 500.0
         self.assertNotEqual(h0, compute_scenario_input_hash(p_load, p_load.scenarios[1]))
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        cop=st.floats(min_value=3.5, max_value=8.5, allow_nan=False, allow_infinity=False),
+        fan_p=st.floats(min_value=2.0, max_value=40.0, allow_nan=False, allow_infinity=False),
+        pmp_p=st.floats(min_value=2.0, max_value=35.0, allow_nan=False, allow_infinity=False),
+        rm_alpha=st.floats(min_value=0.0, max_value=0.35, allow_nan=False, allow_infinity=False),
+        ind_tier=st.sampled_from([1, 2, 3, 4]),
+    )
+    def test_prop12_official_eewh_14sheet_live_formulas_match_python(self, cop, fan_p, pmp_p, rm_alpha, ind_tier) -> None:
+        prj = create_demo_project()
+        prj.assessmentMode = "eac_only"
+        prj.rulesetId = "eewh_2023_bc"
+        prj.meta.eewhCategory = "BC"
+        scn = prj.scenarios[1]
+        scn.hvac.vrfSystems = []
+        scn.hvac.centralServedAreaM2 = 2000.0
+        scn.hvac.chillers = [ChillerUnit(tag="CH-1", chillerType="水冷離心", capacityUsrt=120.0, cop=round(cop, 2), copciOverride=5.6, htFactor=1.0, inputPowerKw=70.0, towerPowerKw=5.0)]
+        scn.hvac.fans = [FanUnit(tag="F-1", systemType="AHU", motorPowerKw=round(fan_p, 2), baselinePowerKw=25.0)]
+        scn.hvac.pumps = [PumpUnit(tag="P-1", pumpRole="chilled", motorPowerKw=round(pmp_p, 2), baselinePowerKw=18.0)]
+        scn.hvac.individualUnits = [IndividualAcUnit(tag="AC-1", capacityKw=20.0, cspf=5.5, efficiencyTier=ind_tier, servedAreaM2=500.0)]
+        scn.hvac.savingTechs = [SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=round(rm_alpha, 3))]
+
+        calc = calculate_all_scenarios(prj)
+        res = calc.scenarios[1].result
+        assert res is not None
+
+        wb = openpyxl.load_workbook(BytesIO(build_excel_bytes(calc, scn.id, template_profile="eewh_2023_official")), data_only=False)
+        self.assertEqual(len(wb.sheetnames), 14)
+        cache: dict[tuple[str, str], float | str] = {}
+        xl_eac1 = float(_eval_wb_cell(wb, "EAC評估表有簽證表版", "N33", cache))
+        xl_eac2 = float(_eval_wb_cell(wb, "EAC評估表有簽證表版", "N35", cache))
+        xl_eac = float(_eval_wb_cell(wb, "EAC評估表有簽證表版", "N37", cache))
+        xl_rs42_bc = float(_eval_wb_cell(wb, "系統得分(BC版)", "G5", cache))
+        xl_rs42_w = float(_eval_wb_cell(wb, "系統得分(BC版)", "G8", cache))
+        xl_rs_det = float(_eval_wb_cell(wb, "透天住宅系統得分(RS版)", "G5", cache))
+        xl_rs_apt = float(_eval_wb_cell(wb, "非透天集合住宅系統得分(RS版)", "G5", cache))
+        xl_gf_ren2 = float(_eval_wb_cell(wb, "系統得分(GF版)", "G5", cache))
+        wb.close()
+
+        self.assertAlmostEqual(xl_eac1, res.eacCentral or 0.0, delta=0.015)
+        self.assertAlmostEqual(xl_eac2, res.eacIndividual or 0.0, delta=0.015)
+        self.assertAlmostEqual(xl_eac, res.eacFinal, delta=0.015)
+        self.assertAlmostEqual(xl_rs42_bc, compute_rs42_score(xl_eac, "BC"), delta=0.01)
+        self.assertAlmostEqual(xl_rs_det, compute_rs42_score(xl_eac, "RS_DETACHED"), delta=0.01)
+        self.assertAlmostEqual(xl_rs_apt, compute_rs42_score(xl_eac, "RS_APARTMENT"), delta=0.01)
+        self.assertAlmostEqual(xl_gf_ren2, max(0.0, min(1.0, 1.67 - 1.67 * xl_eac)), delta=0.002)
+        self.assertLessEqual(xl_rs42_w, 16.0)
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        gamma=st.floats(min_value=0.0, max_value=0.20, allow_nan=False, allow_infinity=False),
+        ur=st.floats(min_value=0.70, max_value=1.00, allow_nan=False, allow_infinity=False),
+        lgt_w=st.floats(min_value=5.0, max_value=60.0, allow_nan=False, allow_infinity=False),
+        weight_c=st.floats(min_value=0.0, max_value=0.25, allow_nan=False, allow_infinity=False),
+    )
+    def test_prop13_official_ebers_3sheet_live_formulas_match_python(self, gamma, ur, lgt_w, weight_c) -> None:
+        prj = create_demo_project()
+        prj.meta.ur = round(ur, 2)
+        prj.meta.weightC = round(weight_c, 3)
+        scn = prj.scenarios[1]
+        scn.extras.renewableBonusFactor = round(gamma, 4)
+        scn.lighting = [LightingEntry(spaceName="S1", fixtureModel="LED", wattsPerUnit=round(lgt_w, 1), quantity=100, controlFactor=1.0, sampledAreaM2=500.0, lpdBaseOverride=15.0)]
+
+        calc = calculate_all_scenarios(prj)
+        res = calc.scenarios[1].result
+        assert res is not None
+
+        wb = openpyxl.load_workbook(BytesIO(build_excel_bytes(calc, scn.id, template_profile="ebers_official")), data_only=False)
+        self.assertEqual(wb.sheetnames, ["綠建築計算表", "建築能效計算表", "熱負荷 樓面積"])
+        cache: dict[tuple[str, str], float | str] = {}
+        xl_el = float(_eval_wb_cell(wb, "綠建築計算表", "I7", cache))
+        xl_si = float(_eval_wb_cell(wb, "建築能效計算表", "B17", cache))
+        xl_score = float(_eval_wb_cell(wb, "建築能效計算表", "B18", cache))
+        xl_eui = float(_eval_wb_cell(wb, "建築能效計算表", "B28", cache))
+        xl_rs3 = float(_eval_wb_cell(wb, "建築能效計算表", "B31", cache))
+        wb.close()
+
+        self.assertAlmostEqual(xl_el, res.elFinal, delta=0.005)
+        self.assertAlmostEqual(xl_si, res.siStar, delta=0.01)
+        self.assertAlmostEqual(xl_score, res.score, delta=0.2)
+        self.assertAlmostEqual(xl_eui, res.euiStar, delta=0.2)
+        self.assertAlmostEqual(xl_rs3, res.rs3Bers2026, delta=0.2)
 
 
 if __name__ == "__main__":

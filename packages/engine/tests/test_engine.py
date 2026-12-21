@@ -325,6 +325,54 @@ class EngineRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(rh2.rs42ByEac, 13.325, places=3)
         self.assertAlmostEqual(rh2.rs42Weighted, 13.365, places=3)
 
+    def test_official_word_templates_and_custom_master_injection(self) -> None:
+        """Verify TABC E-BERSe A-1..G-1 docx, HVAC Appendix docx, and custom blank master injection."""
+        from docx import Document
+
+        prj = calculate_all_scenarios(create_demo_project())
+        res = prj.scenarios[1].result
+        assert res is not None
+
+        # 1. TABC E-BERSe Application Word (A-1 ~ G-1)
+        app_bytes = build_docx_bytes(prj, prj.scenarios[1].id, template_profile="ebers_application_official")
+        doc = Document(BytesIO(app_bytes))
+        full_text = "\n".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+        for marker in ("A-1", "B-1", "C-1", "D-1", "E-1", "F-1", "G-1", "財團法人台灣建築中心", "■", f"{res.grade} 級"):
+            self.assertIn(marker, full_text)
+        self.assertNotIn("{{", full_text)
+
+        # 2. Official HVAC Appendix Word (Chapters 1 ~ 5)
+        hvac_bytes = build_docx_bytes(prj, prj.scenarios[1].id, template_profile="hvac_appendix_official")
+        doc2 = Document(BytesIO(hvac_bytes))
+        full_text2 = "\n".join([p.text for p in doc2.paragraphs] + [c.text for t in doc2.tables for r in t.rows for c in r.cells])
+        for marker in ("1. 空調設備規格表", "2. 中央空調與個別空調系統節能計算表", "3. 表 2-4.8", "4. 空調節能技術優惠計算申請表", "RS42"):
+            self.assertIn(marker, full_text2)
+
+        # 3. Custom blank master template in-place injection (.docx & .xlsx)
+        with tempfile.TemporaryDirectory() as tmp:
+            tpl_docx = Path(tmp) / "blank.docx"
+            d = Document()
+            d.add_paragraph("案件：{{projectName}}｜等級：{{gradeLabel}}｜EAC={{eacFinal}}｜RS42={{rs42ByEac}}")
+            d.save(tpl_docx)
+            out_docx = build_docx_bytes(prj, prj.scenarios[1].id, custom_template_path=str(tpl_docx))
+            d_out = Document(BytesIO(out_docx))
+            txt = d_out.paragraphs[0].text
+            self.assertIn(prj.meta.projectName, txt)
+            self.assertIn(res.gradeLabel, txt)
+            self.assertNotIn("{{", txt)
+
+            tpl_xlsx = Path(tmp) / "blank.xlsx"
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws["A1"] = "{{projectName}}"
+            ws["B1"] = "{{score}}"
+            wb.save(tpl_xlsx)
+            out_xlsx = build_excel_bytes(prj, prj.scenarios[1].id, custom_template_path=str(tpl_xlsx))
+            wb_out = openpyxl.load_workbook(BytesIO(out_xlsx))
+            self.assertEqual(wb_out.active["A1"].value, prj.meta.projectName)
+            self.assertEqual(wb_out.active["B1"].value, f"{res.score:.1f}")
+            wb_out.close()
+
 
 if __name__ == "__main__":
     unittest.main()

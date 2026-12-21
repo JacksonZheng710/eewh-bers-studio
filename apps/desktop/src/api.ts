@@ -23,12 +23,26 @@ export const importPascFolder = (folderDir: string) => req<CalcResp & { summary:
 export const inspectExcelFile = (filename: string, contentBase64: string) => req<ExcelInspectResponse>('/import/excel/inspect', { filename, contentBase64 });
 export const applyExcelImport = (payload: { project: Project; scenarioId: string; contentBase64: string; sheetName: string; target: string; headerRow: number; columnMap: Record<string, number>; mode: string }) =>
   req<CalcResp & { summary: { importedCount: number; skippedCount: number } }>('/import/excel/apply', payload);
-export const exportReportsToFolder = (project: Project, scenarioId: string, outputDir: string, formats: string[]) =>
-  req<{ outputDir: string; files: Record<string, string> }>('/export', { project, scenarioId, outputDir, formats });
+export interface ExportTemplateOptions {
+  excelProfile?: 'eewh_2023_official' | 'ebers_official' | 'studio_standard';
+  docxProfile?: 'ebers_application_official' | 'hvac_appendix_official' | 'studio_standard';
+  customExcelTemplatePath?: string | null;
+  customDocxTemplatePath?: string | null;
+}
 
-export async function downloadReportBlob(project: Project, scenarioId: string, fmt: 'xlsx' | 'docx' | 'pdf'): Promise<void> {
+export const exportReportsToFolder = (project: Project, scenarioId: string, outputDir: string, formats: string[], opts?: ExportTemplateOptions) =>
+  req<{ outputDir: string; files: Record<string, string> }>('/export', { project, scenarioId, outputDir, formats, ...(opts || {}) });
+
+export async function downloadReportBlob(
+  project: Project,
+  scenarioId: string,
+  fmt: 'xlsx' | 'docx' | 'pdf',
+  templateProfile?: string,
+  customTemplatePath?: string | null,
+): Promise<void> {
   const res = await fetch(`${ENGINE_BASE}/export/download/${fmt}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, scenarioId }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project, scenarioId, templateProfile, customTemplatePath: customTemplatePath || null }),
   });
   if (!res.ok) throw new Error(`下載 ${fmt.toUpperCase()} 失敗 (HTTP ${res.status})`);
   const url = URL.createObjectURL(await res.blob());
