@@ -47,80 +47,85 @@ export const TopBar: React.FC<{
   const ctxScenario = ctx ? project.scenarios.find((s) => s.id === ctx.id) : null;
 
   return (
-    <header className="top-bar">
-      <div className="top-brand">
-        <img src="/icon.png" alt="EEWH-BERS" style={{ width: 22, height: 22, borderRadius: 5, flexShrink: 0 }} />
-        <span className="project-title" title={project.meta.projectName}>{project.meta.projectName}</span>
-        <div className="mode-switch" role="group" aria-label="快速切換評估模式（綠建築空調 vs 建築能效）">
-          <button
-            type="button"
-            className={project.assessmentMode === 'eac_only' ? 'active' : ''}
-            onClick={() => onSwitchMode('eac_only')}
-            title="切換為純綠建築空調計算（EAC / RS42 / Ren2），已輸入的照明與外殼資料仍會保留"
-          >
-            <Leaf size={13} />綠建築空調
-          </button>
-          <button
-            type="button"
-            className={project.assessmentMode === 'bers_full' ? 'active' : ''}
-            onClick={() => onSwitchMode('bers_full')}
-            title="切換為完整建築能效評估（BERS：空調＋照明＋外殼＋EUI*/SCORE/等級）"
-          >
-            <Zap size={13} />建築能效 BERS
-          </button>
-        </div>
-      </div>
-
-      <nav className="scenario-bar" aria-label="評估方案切換（支援雙擊改名、右鍵選單、拖曳排序）">
-        {project.scenarios.map((s, idx) => (
-          editingId === s.id ? (
-            <input
-              key={s.id}
-              type="text"
-              autoFocus
-              className="scenario-rename-input"
-              value={editDraft}
-              onChange={(e) => setEditDraft(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditingId(null); }}
-            />
-          ) : (
+    <div className="top-chrome">
+      <header className="top-bar">
+        <div className="top-brand">
+          <img src="/icon.png" alt="EEWH-BERS" style={{ width: 24, height: 24, borderRadius: 6, flexShrink: 0 }} />
+          <span className="project-title" title={project.meta.projectName}>{project.meta.projectName}</span>
+          <div className="mode-switch" role="group" aria-label="快速切換評估模式（綠建築空調 vs 建築能效）">
             <button
-              key={s.id}
               type="button"
-              draggable
-              className={`scenario-pill ${s.id === project.activeScenarioId ? 'active' : ''} ${dragIdx === idx ? 'dragging' : ''} ${overIdx === idx && dragIdx !== null && dragIdx !== idx ? 'drop-target' : ''}`}
-              title="左鍵切換｜雙擊重新命名｜右鍵複製/刪除/排序｜可滑鼠拖曳調整順序"
-              onClick={() => onSelectScenario(s.id)}
-              onDoubleClick={() => startRename(s)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setCtx({ x: Math.min(e.clientX, window.innerWidth - 196), y: Math.min(e.clientY, window.innerHeight - 260), id: s.id, idx });
-              }}
-              onDragStart={(e) => { setDragIdx(idx); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(idx)); }}
-              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (overIdx !== idx) setOverIdx(idx); }}
-              onDragLeave={() => { if (overIdx === idx) setOverIdx(null); }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (dragIdx !== null && dragIdx !== idx) onReorderScenarios(dragIdx, idx);
-                setDragIdx(null); setOverIdx(null);
-              }}
-              onDragEnd={() => { setDragIdx(null); setOverIdx(null); }}
+              className={project.assessmentMode === 'eac_only' ? 'active' : ''}
+              onClick={() => onSwitchMode('eac_only')}
+              title="切換為純綠建築空調計算（EAC / RS42 / Ren2），已輸入的照明與外殼資料仍會保留"
             >
-              {s.name}{s.result && !s.stale ? (project.assessmentMode === 'eac_only' ? ` (${s.result.eacFinal.toFixed(2)})` : ` (${s.result.grade})`) : ''}
+              <Leaf size={13} />綠建築空調
             </button>
-          )
-        ))}
-        <button type="button" className="scenario-pill" onClick={onAddScenario} title="以目前方案為基礎複製新增一個方案"><Plus size={14} />方案</button>
-        {project.scenarios.length >= 2 && <button type="button" className="scenario-pill" onClick={onOpenCompare}><ArrowLeftRight size={14} />比較</button>}
-      </nav>
+            <button
+              type="button"
+              className={project.assessmentMode === 'bers_full' ? 'active' : ''}
+              onClick={() => onSwitchMode('bers_full')}
+              title="切換為完整建築能效評估（BERS：空調＋照明＋外殼＋EUI*/SCORE/等級）"
+            >
+              <Zap size={13} />建築能效 BERS
+            </button>
+          </div>
+        </div>
 
-      <div className="top-actions">
-        <button type="button" onClick={onOpenExcelImport}><FileSpreadsheet size={15} />匯入 Excel</button>
-        <button type="button" onClick={onImportPasc}><FileUp size={15} />PASC</button>
-        <button type="button" className="btn-primary" onClick={onCalculate} disabled={calculating} title="重新計算（Ctrl+Enter）"><Calculator size={15} />{calculating ? '計算中…' : '計算'}</button>
-        <button type="button" onClick={onOpenExport}><Download size={15} />輸出報表</button>
-        <button type="button" className="btn-ghost" onClick={onToggleTheme} aria-label="切換亮暗主題">{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}</button>
+        <div className="top-actions">
+          <button type="button" onClick={onOpenExcelImport}><FileSpreadsheet size={15} />匯入 Excel</button>
+          <button type="button" onClick={onImportPasc}><FileUp size={15} />PASC</button>
+          <button type="button" className="btn-primary" onClick={onCalculate} disabled={calculating} title="重新計算（Ctrl+Enter）"><Calculator size={15} />{calculating ? '計算中…' : '計算'}</button>
+          <button type="button" onClick={onOpenExport}><Download size={15} />輸出報表</button>
+          <button type="button" className="btn-ghost" onClick={onToggleTheme} aria-label="切換亮暗主題">{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}</button>
+        </div>
+      </header>
+
+      <div className="scenario-strip">
+        <nav className="scenario-bar" aria-label="評估方案切換（支援雙擊改名、右鍵選單、拖曳排序）">
+          {project.scenarios.map((s, idx) => (
+            editingId === s.id ? (
+              <input
+                key={s.id}
+                type="text"
+                autoFocus
+                className="scenario-rename-input"
+                value={editDraft}
+                onChange={(e) => setEditDraft(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditingId(null); }}
+              />
+            ) : (
+              <button
+                key={s.id}
+                type="button"
+                draggable
+                className={`scenario-pill ${s.id === project.activeScenarioId ? 'active' : ''} ${dragIdx === idx ? 'dragging' : ''} ${overIdx === idx && dragIdx !== null && dragIdx !== idx ? 'drop-target' : ''}`}
+                title="左鍵切換｜雙擊重新命名｜右鍵複製/刪除/排序｜可滑鼠拖曳調整順序"
+                onClick={() => onSelectScenario(s.id)}
+                onDoubleClick={() => startRename(s)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setCtx({ x: Math.min(e.clientX, window.innerWidth - 196), y: Math.min(e.clientY, window.innerHeight - 260), id: s.id, idx });
+                }}
+                onDragStart={(e) => { setDragIdx(idx); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(idx)); }}
+                onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (overIdx !== idx) setOverIdx(idx); }}
+                onDragLeave={() => { if (overIdx === idx) setOverIdx(null); }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIdx !== null && dragIdx !== idx) onReorderScenarios(dragIdx, idx);
+                  setDragIdx(null); setOverIdx(null);
+                }}
+                onDragEnd={() => { setDragIdx(null); setOverIdx(null); }}
+              >
+                {s.name}{s.result && !s.stale ? (project.assessmentMode === 'eac_only' ? ` (${s.result.eacFinal.toFixed(2)})` : ` (${s.result.grade})`) : ''}
+              </button>
+            )
+          ))}
+          <button type="button" className="scenario-pill" onClick={onAddScenario} title="以目前方案為基礎複製新增一個方案"><Plus size={14} />新增方案</button>
+          {project.scenarios.length >= 2 && <button type="button" className="scenario-pill" onClick={onOpenCompare}><ArrowLeftRight size={14} />並排比較</button>}
+        </nav>
+        <span className="scenario-hint">雙擊改名 · 右鍵複製/刪除 · 拖曳排序</span>
       </div>
 
       {ctx && ctxScenario && (
@@ -153,7 +158,7 @@ export const TopBar: React.FC<{
           </button>
         </div>
       )}
-    </header>
+    </div>
   );
 };
 
@@ -205,26 +210,58 @@ export const LeftRail: React.FC<{
 
 export const KpiStrip: React.FC<{ project: Project; scenario: Scenario; onInspectMetric: (p: FormulaProvenance) => void }> = ({ project, scenario, onInspectMetric }) => {
   const res = scenario.result;
-  const chip = (metric: string, label: string, val: string, sub?: string) => {
+  const chip = (metric: string, label: string, val: string, sub?: string, pct?: number, tone: 'ok' | 'warn' | 'danger' = 'ok') => {
     const pv = res?.provenance.find((p) => p.metric === metric);
+    const barColor = tone === 'ok' ? 'var(--color-primary)' : tone === 'warn' ? 'var(--status-warn-fg)' : 'var(--status-danger-fg)';
     return (
-      <button key={metric} type="button" className="kpi-chip" disabled={!pv} onClick={() => pv && onInspectMetric(pv)} style={{ opacity: scenario.stale ? 0.65 : 1 }}>
-        <span className="kpi-label">{label}{pv && <Info size={11} />}</span>
+      <button key={metric} type="button" className="kpi-chip" disabled={!pv} onClick={() => pv && onInspectMetric(pv)} style={{ opacity: scenario.stale ? 0.65 : 1 }} title={pv ? '點擊檢視公式與代入明細' : undefined}>
+        <span className="kpi-label"><span>{label}</span>{pv && <Info size={11} />}</span>
         <span className="kpi-value">{val}{sub && <span style={{ fontSize: 11, fontWeight: 500, marginLeft: 5, color: 'var(--color-muted-foreground)' }}>{sub}</span>}</span>
+        {pct !== undefined && (
+          <div className="kpi-spark"><div className="kpi-spark-fill" style={{ width: `${Math.max(6, Math.min(100, pct))}%`, background: barColor }} /></div>
+        )}
       </button>
     );
   };
   return (
     <section className="kpi-strip" aria-label="即時能效核心指標">
       <div className="kpi-items">
-        {chip('eacFinal', '空調 EAC', res ? res.eacFinal.toFixed(3) : '—', res ? (res.eacPass ? '合格' : '偏高') : undefined)}
-        {chip('rs42ByEac', `RS42 (${project.meta.eewhCategory})`, res ? res.rs42ByEac.toFixed(2) : '—', res ? `/${res.rs42Max.toFixed(0)}分` : undefined)}
+        {chip(
+          'eacFinal', '空調 EAC', res ? res.eacFinal.toFixed(3) : '—',
+          res ? (res.eacPass ? '合格' : '偏高') : undefined,
+          res ? Math.max(0, (1.2 - res.eacFinal) / 0.8) * 100 : undefined,
+          res ? (res.eacPass ? 'ok' : 'danger') : 'ok',
+        )}
+        {chip(
+          'rs42ByEac', `RS42 (${project.meta.eewhCategory})`, res ? res.rs42ByEac.toFixed(2) : '—',
+          res ? `/${res.rs42Max.toFixed(0)}分` : undefined,
+          res && res.rs42Max > 0 ? (res.rs42ByEac / res.rs42Max) * 100 : undefined,
+          res && res.rs42ByEac > 0 ? 'ok' : 'warn',
+        )}
         {project.assessmentMode === 'bers_full' && (
           <>
-            {chip('elFinal', '照明 EL', res ? res.elFinal.toFixed(3) : '—', res ? `${res.averageLpd.toFixed(1)} W/m²` : undefined)}
-            {chip('eevFinal', '外殼 EEV', res ? res.eevFinal.toFixed(3) : '—', res?.eevModeUsed === 'direct_input' ? '直入' : '自算')}
-            {chip('euiStar', 'EUI*', res ? res.euiStar.toFixed(1) : '—', 'kWh/m²·yr')}
-            {chip('score', 'SCORE', res ? res.score.toFixed(1) : '—', '分')}
+            {chip(
+              'elFinal', '照明 EL', res ? res.elFinal.toFixed(3) : '—',
+              res ? `${res.averageLpd.toFixed(1)} W/m²` : undefined,
+              res ? Math.max(0, (1.2 - res.elFinal) / 0.8) * 100 : undefined,
+              res ? (res.elFinal <= 0.8 ? 'ok' : res.elFinal <= 1.0 ? 'warn' : 'danger') : 'ok',
+            )}
+            {chip(
+              'eevFinal', '外殼 EEV', res ? res.eevFinal.toFixed(3) : '—',
+              res?.eevModeUsed === 'direct_input' ? '直入' : '自算',
+              res ? (res.eevFinal / 0.8) * 100 : undefined,
+              'ok',
+            )}
+            {chip(
+              'euiStar', 'EUI*', res ? res.euiStar.toFixed(1) : '—', 'kWh/m²·yr',
+              res && res.euimax > 0 ? Math.max(0, (1 - res.euiStar / res.euimax) * 100) : undefined,
+              res && res.euiStar <= res.euig ? 'ok' : 'warn',
+            )}
+            {chip(
+              'score', 'SCORE', res ? res.score.toFixed(1) : '—', '分',
+              res ? res.score : undefined,
+              res ? (res.score >= 70 ? 'ok' : res.score >= 50 ? 'warn' : 'danger') : 'ok',
+            )}
           </>
         )}
       </div>

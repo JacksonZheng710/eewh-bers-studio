@@ -212,7 +212,7 @@ export default function App() {
                       { key: 'floor', label: '樓層', type: 'text', width: 68 },
                       { key: 'name', label: '空間名稱', type: 'text' },
                       { key: 'count', label: '間數', type: 'number', width: 68, min: 1 },
-                      { key: 'areaM2', label: '單間面積(m²)', type: 'number', width: 100, step: '0.1', min: 0 },
+                      { key: 'areaM2', label: '單間面積(m²)', type: 'number', width: 100, step: '0.1', min: 0, cellTone: (r) => r.areaM2 <= 0 ? 'danger' : undefined },
                       { key: 'tot', label: '合計(m²)', type: 'computed', width: 92, render: (r) => <strong>{(r.areaM2 * r.count).toFixed(1)}</strong> },
                       { key: 'zoneCode', label: '耗能分區', type: 'select', width: 205, options: rulesets.zones.map((z) => ({ value: z.code, label: z.label })), onPatch: (_r, v) => ({ zoneCode: String(v), isExempt: Boolean(rulesets.zones.find((z) => z.code === v)?.exempt) }) },
                       { key: 'isAirConditioned', label: '空調', type: 'checkbox', width: 52 },
@@ -255,7 +255,7 @@ export default function App() {
                       columns={[
                         { key: 'tag', label: '編號', type: 'text', width: 92 }, { key: 'brandModel', label: '廠牌型號', type: 'text' },
                         { key: 'chillerType', label: '型式', type: 'select', width: 128, options: ['水冷離心', '水冷變頻螺旋', '水冷螺旋', '水冷渦卷', '氣冷螺旋'].map((v) => ({ value: v, label: v })) },
-                        { key: 'capacityUsrt', label: '冷凍噸RT', type: 'number', width: 86, step: '0.5', min: 0 }, { key: 'cop', label: 'COP', type: 'number', width: 76, step: '0.05', min: 0 },
+                        { key: 'capacityUsrt', label: '冷凍噸RT', type: 'number', width: 86, step: '0.5', min: 0 }, { key: 'cop', label: 'COP', type: 'number', width: 76, step: '0.05', min: 0, cellTone: (r) => r.cop < 0.1 ? 'danger' : r.cop < 4.5 ? 'warn' : undefined },
                         { key: 'htFactor', label: 'HTi', type: 'number', width: 72, step: '0.01', min: 0.1 }, { key: 'inputPowerKw', label: '功率kW', type: 'number', width: 88, step: '0.1', min: 0 },
                         { key: 'units', label: '台數', type: 'number', width: 62, min: 1 },
                       ]}
@@ -303,7 +303,7 @@ export default function App() {
                       columns={[
                         { key: 'tag', label: '編號', type: 'text', width: 95 }, { key: 'brandModel', label: '廠牌型號', type: 'text' },
                         { key: 'outdoorCapacityKw', label: '外機kW', type: 'number', step: '0.5', min: 0 }, { key: 'indoorTotalCapacityKw', label: '內機kW', type: 'number', step: '0.5', min: 0 },
-                        { key: 'ratio', label: '連結率', type: 'computed', width: 76, render: (v) => { const r = v.outdoorCapacityKw > 0 ? (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100 : 0; return <span style={{ color: r > 130 || r < 50 ? 'var(--status-warn-fg)' : undefined, fontWeight: 600 }}>{r.toFixed(0)}%</span>; } },
+                        { key: 'ratio', label: '連結率', type: 'computed', width: 76, cellTone: (v) => { const r = v.outdoorCapacityKw > 0 ? (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100 : 0; return (r > 130 || (r > 0 && r < 50)) ? 'warn' : undefined; }, render: (v) => { const r = v.outdoorCapacityKw > 0 ? (v.indoorTotalCapacityKw / v.outdoorCapacityKw) * 100 : 0; return <span style={{ color: r > 130 || r < 50 ? 'var(--status-warn-fg)' : undefined, fontWeight: 600 }}>{r.toFixed(0)}%</span>; } },
                         { key: 'cspf', label: 'CSPF', type: 'number', step: '0.05', min: 0 }, { key: 'servedAreaM2', label: '面積m²', type: 'number', min: 0 },
                       ]}
                       onSelectRow={(r) => setDrawer({ kind: 'vrf', id: r.id })}

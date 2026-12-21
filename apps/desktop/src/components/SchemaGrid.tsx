@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardPaste, Plus, Trash2 } from 'lucide-react';
+import { ClipboardPaste, Inbox, Plus, Trash2 } from 'lucide-react';
 
 export interface ColumnDef<T> {
   key: keyof T | string;
@@ -13,6 +13,7 @@ export interface ColumnDef<T> {
   options?: { value: string | number; label: string }[];
   render?: (row: T) => React.ReactNode;
   onPatch?: (row: T, value: unknown) => Partial<T>;
+  cellTone?: (row: T) => 'warn' | 'danger' | undefined;
 }
 
 interface SchemaGridProps<T extends { id: string }> {
@@ -73,22 +74,39 @@ export function SchemaGrid<T extends { id: string }>({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={columns.length + ((onDeleteRow || rowAction) ? 1 : 0)} style={{ padding: 0, borderBottom: 'none' }}>
+                  <div className="grid-empty">
+                    <Inbox size={26} style={{ opacity: 0.45 }} />
+                    <div className="grid-empty-title">目前尚無資料列</div>
+                    <div style={{ fontSize: 12 }}>{pasteHint || '可點擊右上角新增，或從 Excel 複製表格後直接按 Ctrl+V 貼上'}</div>
+                    {onAddRow && (
+                      <button type="button" className="btn-primary" style={{ marginTop: 4 }} onClick={onAddRow}>
+                        <Plus size={14} /> {addLabel || '新增第一筆'}
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ) : rows.map((row) => (
               <tr key={row.id} className={selectedId === row.id ? 'selected' : ''} onClick={() => onSelectRow?.(row)}>
                 {columns.map((c) => {
                   const val = (row as Record<string, unknown>)[String(c.key)];
+                  const tone = c.cellTone?.(row);
+                  const toneCls = tone === 'danger' ? 'cell-danger' : tone === 'warn' ? 'cell-warn' : '';
                   const patch = (v: unknown) => onUpdateRow(row.id, c.onPatch ? c.onPatch(row, v) : ({ [c.key]: v } as Partial<T>));
-                  if (c.type === 'computed') return <td key={String(c.key)} className="num">{c.render ? c.render(row) : String(val ?? '')}</td>;
+                  if (c.type === 'computed') return <td key={String(c.key)} className={`num ${toneCls}`}>{c.render ? c.render(row) : String(val ?? '')}</td>;
                   if (c.type === 'checkbox') {
                     return (
-                      <td key={String(c.key)} style={{ textAlign: 'center' }}>
+                      <td key={String(c.key)} className={toneCls} style={{ textAlign: 'center' }}>
                         <input type="checkbox" checked={Boolean(val)} onChange={(e) => patch(e.target.checked)} />
                       </td>
                     );
                   }
                   if (c.type === 'select') {
                     return (
-                      <td key={String(c.key)}>
+                      <td key={String(c.key)} className={toneCls}>
                         <select value={String(val ?? '')} onChange={(e) => patch(typeof val === 'number' ? Number(e.target.value) : e.target.value)}>
                           {c.options?.map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
                         </select>
@@ -97,7 +115,7 @@ export function SchemaGrid<T extends { id: string }>({
                   }
                   if (c.type === 'number') {
                     return (
-                      <td key={String(c.key)} className="num">
+                      <td key={String(c.key)} className={`num ${toneCls}`}>
                         <input
                           type="number"
                           className="num"
@@ -117,7 +135,7 @@ export function SchemaGrid<T extends { id: string }>({
                     );
                   }
                   return (
-                    <td key={String(c.key)}>
+                    <td key={String(c.key)} className={toneCls}>
                       <input type="text" placeholder={c.placeholder} value={String(val ?? '')} onChange={(e) => patch(e.target.value)} />
                     </td>
                   );
