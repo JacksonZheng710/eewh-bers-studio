@@ -9,8 +9,66 @@ import { KpiStrip, LeftRail, TopBar } from './components/ShellChrome';
 import type { AssessmentMode, CatalogItem, ChillerUnit, FanUnit, FormulaProvenance, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, Scenario, ScenarioComparison, SpaceItem, VrfSystem } from './types';
 
 type HvacTab = 'chillers' | 'fans' | 'pumps' | 'vrf' | 'individual' | 'techs';
+const AUTOSAVE_KEY = 'eewh_bers_autosave_v1';
 const uid = (p: string) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
 const num = (v: string | undefined, d = 0) => { const n = parseFloat((v || '').replace(/,/g, '')); return Number.isNaN(n) ? d : n; };
+
+function createBlankProject(mode: AssessmentMode, rulesetId: Project['rulesetId'], defaultCatalog: CatalogItem[]): Project {
+  const scnId = uid('scn');
+  return {
+    schemaVersion: 1,
+    id: uid('prj'),
+    assessmentMode: mode,
+    rulesetId,
+    meta: {
+      projectName: '未命名新建／改善案件',
+      applicationNo: '',
+      applicant: '',
+      assessor: '',
+      address: '',
+      city: '台北市',
+      buildingType: 'non_residential',
+      eewhCategory: 'BC',
+      hscBuildingClass: 'general',
+      stage: 'candidate',
+      buildingSummary: '',
+      ur: 1.0,
+      beta1: 0.494,
+      cfe: 0.8,
+      elevatorEf: 0,
+      es: 0.06,
+      weightA: 0.5,
+      weightB: 0.5,
+      weightC: 0,
+      ehwe: 0,
+      hotWaterHpcKw: 0,
+      designCoolingLoadKw: 0,
+      revisionLabel: 'V1 初評',
+    },
+    spaces: [
+      { id: uid('sp'), floor: '1F', name: '主要辦公空間', count: 1, areaM2: 500, ceilingHeightM: 3.2, zoneCode: 'B2_OFFICE', isAirConditioned: true, isExempt: false, sourceTag: 'manual' },
+    ],
+    catalog: defaultCatalog,
+    scenarios: [
+      {
+        id: scnId,
+        name: '基準方案',
+        role: 'baseline',
+        description: '',
+        stale: true,
+        hvac: { chillers: [], fans: [], pumps: [], vrfSystems: [], individualUnits: [], savingTechs: [], inacFactor: 1.0, centralServedAreaM2: 0 },
+        lighting: [],
+        envelope: {
+          mode: 'direct_input',
+          direct: { eevValue: 0.2, sourceNote: '專家診斷預設 0.20' },
+          simplified: { roofAreaM2: 0, roofUValue: 0.72, wallAreaM2: 0, windowAreaM2: 0, windowShgc: 0.45, shadingFactorKi: 0.8 },
+        },
+        extras: { pvAnnualKwh: 0, renewableBonusFactor: 0, renewableBonusScore: 0, notes: '' },
+      },
+    ],
+    activeScenarioId: scnId,
+  };
+}
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
@@ -27,15 +85,52 @@ export default function App() {
   const [showExcel, setShowExcel] = useState(false);
   const [provModal, setProvModal] = useState<FormulaProvenance | null>(null);
   const [drawer, setDrawer] = useState<{ kind: 'chiller' | 'vrf'; id: string } | null>(null);
+  const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => { document.documentElement.setAttribute('data-theme', theme); }, [theme]);
   useEffect(() => {
     let ok = true;
-    Promise.all([fetchRulesets(), fetchDemoProject()])
-      .then(([rs, demo]) => { if (ok) { setRulesets(rs); setProject(demo.project); setComparisons(demo.comparisons); } })
-      .catch((e) => { if (ok) setBootError(e instanceof Error ? e.message : '無法連線至本機 Python 引擎 (127.0.0.1:8788)'); });
+    const boot = async () => {
+      try {
+        const rs = await fetchRulesets();
+        let saved: Project | null = null;
+        try {
+          const raw = localStorage.getItem(AUTOSAVE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Project;
+            if (parsed && parsed.meta && Array.isArray(parsed.scenarios) && parsed.scenarios.length > 0) saved = parsed;
+          }
+        } catch { /* ignore corrupt autosave */ }
+        if (saved) {
+          const calc = await calculateProject(saved);
+          if (ok) { setRulesets(rs); setProject(calc.project); setComparisons(calc.comparisons); notify('已自動恢復上次未關閉的專案進度。'); }
+        } else {
+          const demo = await fetchDemoProject();
+          if (ok) { setRulesets(rs); setProject(demo.project); setComparisons(demo.comparisons); }
+        }
+      } catch (e) {
+        if (ok) setBootError(e instanceof Error ? e.message : '無法連線至本機 Python 引擎 (127.0.0.1:8788)');
+      }
+    };
+    boot();
     return () => { ok = false; };
   }, []);
+
+  useEffect(() => {
+    if (!project) return;
+    try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(project)); } catch { /* ignore quota */ }
+  }, [project]);
+
+  useEffect(() => {
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (!dirty) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [dirty]);
 
   const activeScn = useMemo(() => project?.scenarios.find((s) => s.id === project.activeScenarioId) || project?.scenarios[0] || null, [project]);
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast((c) => (c === m ? null : c)), 4500); };
@@ -49,10 +144,87 @@ export default function App() {
     finally { setCalculating(false); }
   };
 
+  const handleSaveProject = async (saveAs = false) => {
+    if (!project) return;
+    const safeName = (project.meta.projectName || 'EEWH_BERS_專案').replace(/[\\/:*?"<>|]/g, '_');
+    const defaultName = `${safeName}.eewh.json`;
+    const content = JSON.stringify(project, null, 2);
+    try {
+      if (window.eewhDesktop?.saveProjectFile) {
+        const res = await window.eewhDesktop.saveProjectFile({ defaultName, content, currentPath: currentFilePath, saveAs });
+        if (!res) return;
+        setCurrentFilePath(res.filePath);
+        setDirty(false);
+        notify(`已儲存專案檔：${res.filePath}`);
+      } else {
+        const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = Object.assign(document.createElement('a'), { href: url, download: defaultName });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setDirty(false);
+        notify(`已下載專案檔：${defaultName}`);
+      }
+    } catch (e) {
+      notify(`儲存失敗：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleOpenProject = async () => {
+    if (dirty && !window.confirm('目前專案有尚未儲存的變更，確定要開啟其他專案檔嗎？')) return;
+    const loadFromText = async (text: string, filePath: string | null) => {
+      try {
+        const parsed = JSON.parse(text) as Project;
+        if (!parsed || !parsed.meta || !Array.isArray(parsed.scenarios) || parsed.scenarios.length === 0) {
+          throw new Error('檔案格式不符（非有效的 EEWH-BERS 專案檔）。');
+        }
+        const calc = await calculateProject(parsed);
+        setProject(calc.project);
+        setComparisons(calc.comparisons);
+        setCurrentFilePath(filePath);
+        setDirty(false);
+        setDrawer(null);
+        notify(`已開啟專案：${calc.project.meta.projectName}`);
+      } catch (e) {
+        notify(`開啟專案失敗：${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
+    if (window.eewhDesktop?.openProjectFile) {
+      const picked = await window.eewhDesktop.openProjectFile();
+      if (picked) await loadFromText(picked.content, picked.filePath);
+    } else {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '.json,.eewh.json';
+      inp.onchange = async () => {
+        const file = inp.files?.[0];
+        if (!file) return;
+        await loadFromText(await file.text(), null);
+      };
+      inp.click();
+    }
+  };
+
+  const handleNewProject = async () => {
+    if (!project || !rulesets) return;
+    if (dirty && !window.confirm('目前專案有尚未儲存的變更，確定要建立全新空白專案嗎？')) return;
+    const blank = createBlankProject(project.assessmentMode, project.rulesetId, rulesets.defaultCatalog || []);
+    setCurrentFilePath(null);
+    setDirty(false);
+    setDrawer(null);
+    setSection('project');
+    await runCalc(blank);
+    notify('已建立全新空白專案，請從「01 專案與法規設定」開始填寫。');
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setProvModal(null); setDrawer(null); setShowExcel(false); }
       else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runCalc(); }
+      else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); handleSaveProject(e.shiftKey); }
+      else if ((e.ctrlKey || e.metaKey) && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); handleOpenProject(); }
       else if (e.altKey && e.key >= '1' && e.key <= '8') setSection((['project', 'spaces', 'hvac', 'lighting', 'envelope', 'extras', 'overview', 'export'] as NavSection[])[Number(e.key) - 1]);
     };
     window.addEventListener('keydown', onKey);
@@ -62,8 +234,8 @@ export default function App() {
   if (bootError) return <div className="card" style={{ maxWidth: 620, margin: '40px auto', padding: 28 }}><h2>無法連線至 EEWH-BERS 引擎</h2><p className="status-danger">{bootError}</p><button type="button" className="btn-primary" onClick={() => window.location.reload()}>重新連線</button></div>;
   if (!project || !activeScn || !rulesets) return <div style={{ padding: 40, textAlign: 'center' }}>正在啟動 EEWH-BERS Studio…</div>;
 
-  const setPrj = (fn: (p: Project) => Project) => setProject((p) => { if (!p) return p; const n = fn(p); return { ...n, scenarios: n.scenarios.map((s) => ({ ...s, stale: true })) }; });
-  const setScn = (fn: (s: Scenario) => Scenario) => setProject((p) => p ? { ...p, scenarios: p.scenarios.map((s) => s.id === p.activeScenarioId ? { ...fn(s), stale: true } : s) } : p);
+  const setPrj = (fn: (p: Project) => Project) => { setDirty(true); setProject((p) => { if (!p) return p; const n = fn(p); return { ...n, scenarios: n.scenarios.map((s) => ({ ...s, stale: true })) }; }); };
+  const setScn = (fn: (s: Scenario) => Scenario) => { setDirty(true); setProject((p) => p ? { ...p, scenarios: p.scenarios.map((s) => s.id === p.activeScenarioId ? { ...fn(s), stale: true } : s) } : p); };
   const patchList = <T extends { id: string }>(arr: T[], id: string, patch: Partial<T>) => arr.map((x) => x.id === id ? { ...x, ...patch } : x);
 
   const applyCatalog = (c: CatalogItem) => {
@@ -145,9 +317,12 @@ export default function App() {
   return (
     <div className="app-shell">
       <TopBar
-        project={project} theme={theme} calculating={calculating}
+        project={project} theme={theme} calculating={calculating} dirty={dirty} currentFilePath={currentFilePath}
         onToggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
         onSwitchMode={handleSwitchMode}
+        onNewProject={handleNewProject}
+        onOpenProject={handleOpenProject}
+        onSaveProject={handleSaveProject}
         onSelectScenario={(id) => { setProject({ ...project, activeScenarioId: id }); setDrawer(null); }}
         onAddScenario={() => { const cl: Scenario = { ...JSON.parse(JSON.stringify(activeScn)), id: uid('scn'), name: `方案 ${project.scenarios.length + 1}`, role: 'option', stale: true }; setProject({ ...project, scenarios: [...project.scenarios, cl], activeScenarioId: cl.id }); notify(`已建立「${cl.name}」（右鍵可改名/複製/刪除，可拖曳排序）。`); }}
         onRenameScenario={handleRenameScenario}

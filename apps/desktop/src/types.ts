@@ -135,5 +135,11 @@ export interface ExcelInspectResponse {
 }
 
 declare global {
-  interface Window { eewhDesktop?: { selectFolder: (title?: string) => Promise<string | null> }; }
+  interface Window {
+    eewhDesktop?: {
+      selectFolder: (title?: string) => Promise<string | null>;
+      saveProjectFile?: (opts: { defaultName: string; content: string; currentPath?: string | null; saveAs?: boolean }) => Promise<{ filePath: string } | null>;
+      openProjectFile?: () => Promise<{ filePath: string; content: string } | null>;
+    };
+  }
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, BarChart3, BookOpen, Building2, Calculator,
-  CheckCircle2, Copy, Download, FileOutput, FileSpreadsheet, Info, Layers, Leaf, Lightbulb,
-  MinusCircle, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings2, Sun, SunMedium, Trash2, Wind, Zap,
+  CheckCircle2, Copy, Download, FileOutput, FilePlus2, FileSpreadsheet, FolderOpen, Info, Layers, Leaf, Lightbulb,
+  MinusCircle, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Save, Settings2, Sun, SunMedium, Trash2, Wind, Zap,
 } from 'lucide-react';
 import appIcon from '../assets/app-icon.png';
 import logoAceLab from '../assets/logo-acelab.png';
@@ -14,8 +14,9 @@ export function gradeColor(grade: string): string {
 }
 
 export const TopBar: React.FC<{
-  project: Project; theme: 'light' | 'dark'; calculating: boolean;
+  project: Project; theme: 'light' | 'dark'; calculating: boolean; dirty?: boolean; currentFilePath?: string | null;
   onToggleTheme: () => void; onSwitchMode: (mode: AssessmentMode) => void;
+  onNewProject: () => void; onOpenProject: () => void; onSaveProject: (saveAs?: boolean) => void;
   onSelectScenario: (id: string) => void; onAddScenario: () => void;
   onRenameScenario: (id: string, name: string) => void; onDuplicateScenario: (id: string) => void;
   onDeleteScenario: (id: string) => void; onReorderScenarios: (fromIdx: number, toIdx: number) => void;
@@ -23,7 +24,8 @@ export const TopBar: React.FC<{
   onOpenCompare: () => void; onOpenExcelImport: () => void;
   onCalculate: () => void; onOpenExport: () => void;
 }> = ({
-  project, theme, calculating, onToggleTheme, onSwitchMode, onSelectScenario, onAddScenario,
+  project, theme, calculating, dirty, currentFilePath, onToggleTheme, onSwitchMode,
+  onNewProject, onOpenProject, onSaveProject, onSelectScenario, onAddScenario,
   onRenameScenario, onDuplicateScenario, onDeleteScenario, onReorderScenarios, onSetScenarioRole,
   onOpenCompare, onOpenExcelImport, onCalculate, onOpenExport,
 }) => {
@@ -76,6 +78,16 @@ export const TopBar: React.FC<{
         </div>
 
         <div className="top-actions">
+          <button type="button" onClick={onNewProject} title="建立全新空白專案"><FilePlus2 size={14} />新案</button>
+          <button type="button" onClick={onOpenProject} title="開啟已儲存的 .eewh.json 專案檔（Ctrl+O）"><FolderOpen size={14} />開啟</button>
+          <button
+            type="button"
+            onClick={(e) => onSaveProject(e.shiftKey)}
+            title={currentFilePath ? `儲存專案至 ${currentFilePath}（Ctrl+S；按住 Shift 點擊或 Ctrl+Shift+S 可另存新檔）` : '儲存專案檔 .eewh.json（Ctrl+S）'}
+            style={dirty ? { borderColor: 'var(--color-accent)', fontWeight: 600 } : undefined}
+          >
+            <Save size={14} />{dirty ? '儲存*' : '儲存'}
+          </button>
           <button type="button" onClick={onOpenExcelImport}><FileSpreadsheet size={15} />匯入 Excel</button>
           <button type="button" className="btn-primary" onClick={onCalculate} disabled={calculating} title="重新計算（Ctrl+Enter）"><Calculator size={15} />{calculating ? '計算中…' : '計算'}</button>
           <button type="button" onClick={onOpenExport}><Download size={15} />輸出報表</button>

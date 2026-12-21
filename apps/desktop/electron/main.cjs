@@ -120,6 +120,40 @@ ipcMain.handle('dialog:selectFolder', async (_evt, title) => {
   return res.canceled ? null : res.filePaths[0];
 });
 
+ipcMain.handle('dialog:saveProjectFile', async (_evt, opts) => {
+  const { defaultName, content, currentPath, saveAs } = opts || {};
+  let targetPath = (!saveAs && currentPath) ? currentPath : null;
+  if (!targetPath) {
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: saveAs ? '另存專案檔' : '儲存專案檔',
+      defaultPath: defaultName || 'EEWH_BERS_專案.eewh.json',
+      filters: [
+        { name: 'EEWH-BERS 專案檔 (*.eewh.json)', extensions: ['eewh.json', 'json'] },
+        { name: '所有檔案', extensions: ['*'] },
+      ],
+    });
+    if (res.canceled || !res.filePath) return null;
+    targetPath = res.filePath;
+  }
+  fs.writeFileSync(targetPath, content, 'utf-8');
+  return { filePath: targetPath };
+});
+
+ipcMain.handle('dialog:openProjectFile', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: '開啟 EEWH-BERS 專案檔',
+    properties: ['openFile'],
+    filters: [
+      { name: 'EEWH-BERS 專案檔 (*.eewh.json, *.json)', extensions: ['json'] },
+      { name: '所有檔案', extensions: ['*'] },
+    ],
+  });
+  if (res.canceled || !res.filePaths || !res.filePaths[0]) return null;
+  const filePath = res.filePaths[0];
+  const content = fs.readFileSync(filePath, 'utf-8');
+  return { filePath, content };
+});
+
 app.whenReady().then(createWindow);
 
 // macOS: re-create window when Dock icon is clicked and no windows are open
