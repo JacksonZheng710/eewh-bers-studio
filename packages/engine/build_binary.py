@@ -27,6 +27,16 @@ def main() -> None:
     entry = engine_dir / "eewh_bers" / "__main__.py"
     masters_src = engine_dir / "eewh_bers" / "report" / "masters"
     data_sep = ";" if os.name == "nt" else ":"
+    excludes = [
+        "PyQt5", "PyQt6", "PySide2", "PySide6", "shiboken6", "tkinter", "_tkinter",
+        "matplotlib", "scipy", "numpy", "pandas", "IPython", "jupyter", "notebook",
+        "black", "yapf", "pytest", "hypothesis", "z3", "sphinx", "docutils",
+        "torch", "tensorflow", "cv2", "sklearn", "sympy", "bokeh", "plotly",
+    ]
+    exclude_args: list[str] = []
+    for mod in excludes:
+        exclude_args.extend(["--exclude-module", mod])
+
     cmd = [
         sys.executable,
         "-m",
@@ -44,6 +54,7 @@ def main() -> None:
         str(work_dir),
         "--add-data",
         f"{masters_src}{data_sep}eewh_bers/report/masters",
+        *exclude_args,
         "--hidden-import",
         "eewh_bers.api",
         "--hidden-import",

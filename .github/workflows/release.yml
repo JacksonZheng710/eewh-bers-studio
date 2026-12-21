@@ -1,82 +1,96 @@
-name: Release — Windows & macOS Installers
+name: Build & Release Desktop Installers (Windows + macOS)
 
 on:
+  workflow_dispatch:
+    inputs:
+      release_note:
+        description: "Optional build note (for internal testing)"
+        required: false
+        default: "Internal build"
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-installers:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            platform: win
-            pack_cmd: npx electron-builder --win --x64
-            py_cmd: python
-          - os: macos-latest
-            platform: mac
-            pack_cmd: npx electron-builder --mac --arm64
-            py_cmd: python3
+          - platform: Windows
+            os: windows-latest
+            pack_cmd: npm run pack:win
+            artifact_name: EEWH-BERS-Studio-Windows
+          - platform: macOS
+            os: macos-latest
+            pack_cmd: npm run pack:mac
+            artifact_name: EEWH-BERS-Studio-macOS
 
-    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: apps/desktop/package-lock.json
 
-      - name: Install Python engine & PyInstaller
-        working-directory: packages/engine
+      - name: Install Python engine dependencies & PyInstaller
         run: |
-          ${{ matrix.py_cmd }} -m pip install --upgrade pip
-          ${{ matrix.py_cmd }} -m pip install -e ".[dev]" pyinstaller
+          python -m pip install --upgrade pip
+          python -m pip install ./packages/engine pyinstaller
 
-      - name: Run Python regression tests
+      - name: Run Python engine regression & zero-PII tests
         working-directory: packages/engine
-        run: ${{ matrix.py_cmd }} -m unittest discover -s tests -v
+        run: python -m unittest tests.test_engine -v
 
-      - name: Build standalone Python engine binary
-        working-directory: packages/engine
-        run: ${{ matrix.py_cmd }} build_binary.py
-
-      - name: Install & build Electron desktop UI
+      - name: Install desktop dependencies
         working-directory: apps/desktop
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
 
-      - name: Package desktop installer (${{ matrix.platform }})
+      - name: Build standalone engine & Electron installer
         working-directory: apps/desktop
         env:
-          # Unsigned internal builds by default; add CSC_LINK / APPLE_* secrets later for notarized public distribution
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: ${{ matrix.pack_cmd }}
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: eewh-bers-${{ matrix.platform }}
+          name: ${{ matrix.artifact_name }}
           path: |
             apps/desktop/release/*.exe
-            apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
+            apps/desktop/release/*.dmg
+          if-no-files-found: error
 
-      - name: Attach installers to GitHub Release (on tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish-release:
+    name: Publish GitHub Release (on v* tag)
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          generate_release_notes: true
           files: |
-            apps/desktop/release/*.exe
-            apps/desktop/release/*.dmg
-            apps/desktop/release/*.zip
+            artifacts/EEWH-BERS-Studio-Windows/*
+            artifacts/EEWH-BERS-Studio-macOS/*

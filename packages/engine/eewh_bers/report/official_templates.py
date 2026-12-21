@@ -65,7 +65,17 @@ def _system_areas(prj: Project, scn: Scenario) -> tuple[float, float, float, flo
     return round(c_area, 2), round(vrf_area, 2), round(ind_area, 2), round(design_kw, 2)
 
 
-MASTERS_DIR = Path(__file__).resolve().parent / "masters"
+def _resolve_masters_dir() -> Path:
+    import sys
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        cand = Path(meipass) / "eewh_bers" / "report" / "masters"
+        if cand.exists():
+            return cand
+    return Path(__file__).resolve().parent / "masters"
+
+
+MASTERS_DIR = _resolve_masters_dir()
 
 
 def _safe_xl_set(ws: Any, coord: str, value: Any) -> None:
