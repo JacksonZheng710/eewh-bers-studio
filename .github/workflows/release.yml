@@ -50,7 +50,7 @@ jobs:
       - name: Install Python engine dependencies & PyInstaller
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ./packages/engine pyinstaller
+          python -m pip install ./packages/engine pyinstaller httpx
 
       - name: Run Python engine regression & zero-PII tests
         working-directory: packages/engine

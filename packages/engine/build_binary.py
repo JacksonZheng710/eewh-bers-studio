@@ -65,6 +65,8 @@ def main() -> None:
         "uvicorn.protocols.http.auto",
         "--hidden-import",
         "uvicorn.lifespan.on",
+        "--hidden-import",
+        "pypdf",
         str(entry),
     ]
     print("Running:", " ".join(cmd))
