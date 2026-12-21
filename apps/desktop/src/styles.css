@@ -61,6 +61,9 @@ input[type="text"], input[type="number"], select, textarea { background: var(--c
 .rail-item.active { background: var(--color-card); color: var(--color-primary); font-weight: 600; border-color: var(--color-border); box-shadow: var(--shadow-sm); }
 .rail-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .rail-item-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-logos { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 7px 8px; margin: 0 2px 2px; border-radius: 8px; background: rgba(255, 255, 255, 0.94); border: 1px solid var(--color-border); }
+.rail-logos img { object-fit: contain; display: block; max-width: 96px; }
+.rail-logos-sep { width: 1px; height: 18px; background: #CBD5E1; flex-shrink: 0; }
 
 /* Upgraded KPI Strip: Elevated Metric Pills + 3px Micro Spark-Bars */
 .main-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }

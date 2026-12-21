@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
-import { calculateProject, fetchDemoProject, fetchRulesets, importPascFolder } from './api';
+import { calculateProject, fetchDemoProject, fetchRulesets } from './api';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { ExportView } from './components/ExportView';
 import { OverviewDashboard } from './components/OverviewDashboard';
@@ -65,13 +65,6 @@ export default function App() {
   const setPrj = (fn: (p: Project) => Project) => setProject((p) => { if (!p) return p; const n = fn(p); return { ...n, scenarios: n.scenarios.map((s) => ({ ...s, stale: true })) }; });
   const setScn = (fn: (s: Scenario) => Scenario) => setProject((p) => p ? { ...p, scenarios: p.scenarios.map((s) => s.id === p.activeScenarioId ? { ...fn(s), stale: true } : s) } : p);
   const patchList = <T extends { id: string }>(arr: T[], id: string, patch: Partial<T>) => arr.map((x) => x.id === id ? { ...x, ...patch } : x);
-
-  const importPasc = async () => {
-    const dir = window.eewhDesktop?.selectFolder ? await window.eewhDesktop.selectFolder('選擇 PASC-TW 專案資料夾') : window.prompt('輸入 PASC-TW 專案資料夾路徑：');
-    if (!dir) return;
-    try { const r = await importPascFolder(dir); setProject(r.project); setComparisons(r.comparisons); setSection('spaces'); notify(`已匯入 PASC-TW（${r.project.spaces.length} 間空間）。`); }
-    catch (e) { notify(`匯入失敗：${e instanceof Error ? e.message : String(e)}`); }
-  };
 
   const applyCatalog = (c: CatalogItem) => {
     if (c.category === 'chiller') { setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, { id: uid('ch'), tag: `CH-${s.hvac.chillers.length + 1}`, brandModel: `${c.brand} ${c.model}`.trim(), chillerType: c.chillerType || '水冷螺旋', capacityUsrt: c.capacityUsrt || 80, cop: c.cop || 5.5, htFactor: 1, inputPowerKw: c.powerKw || 50, towerPowerKw: 3.7, units: 1, servedSpaceIds: [], notes: c.notes }] } })); setSection('hvac'); setHvacTab('chillers'); }
@@ -163,7 +156,7 @@ export default function App() {
         onReorderScenarios={handleReorderScenarios}
         onSetScenarioRole={handleSetScenarioRole}
         onOpenCompare={() => setSection('overview')} onOpenExcelImport={() => setShowExcel(true)}
-        onImportPasc={importPasc} onCalculate={() => runCalc()} onOpenExport={() => setSection('export')}
+        onCalculate={() => runCalc()} onOpenExport={() => setSection('export')}
       />
 
       <div className={`shell-body ${collapsed ? 'rail-collapsed' : ''}`}>

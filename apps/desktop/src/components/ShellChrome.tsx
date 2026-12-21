@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, BarChart3, BookOpen, Building2, Calculator,
-  CheckCircle2, Copy, Download, FileOutput, FileSpreadsheet, FileUp, Info, Layers, Leaf, Lightbulb,
+  CheckCircle2, Copy, Download, FileOutput, FileSpreadsheet, Info, Layers, Leaf, Lightbulb,
   MinusCircle, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings2, Sun, SunMedium, Trash2, Wind, Zap,
 } from 'lucide-react';
+import appIcon from '../assets/app-icon.png';
+import logoAceLab from '../assets/logo-acelab.png';
+import logoNknu from '../assets/logo-nknu.png';
 import type { AssessmentMode, FormulaProvenance, NavSection, Project, Scenario } from '../types';
 
 export function gradeColor(grade: string): string {
@@ -17,12 +20,12 @@ export const TopBar: React.FC<{
   onRenameScenario: (id: string, name: string) => void; onDuplicateScenario: (id: string) => void;
   onDeleteScenario: (id: string) => void; onReorderScenarios: (fromIdx: number, toIdx: number) => void;
   onSetScenarioRole: (id: string, role: Scenario['role']) => void;
-  onOpenCompare: () => void; onOpenExcelImport: () => void; onImportPasc: () => void;
+  onOpenCompare: () => void; onOpenExcelImport: () => void;
   onCalculate: () => void; onOpenExport: () => void;
 }> = ({
   project, theme, calculating, onToggleTheme, onSwitchMode, onSelectScenario, onAddScenario,
   onRenameScenario, onDuplicateScenario, onDeleteScenario, onReorderScenarios, onSetScenarioRole,
-  onOpenCompare, onOpenExcelImport, onImportPasc, onCalculate, onOpenExport,
+  onOpenCompare, onOpenExcelImport, onCalculate, onOpenExport,
 }) => {
   const [ctx, setCtx] = useState<{ x: number; y: number; id: string; idx: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -50,7 +53,7 @@ export const TopBar: React.FC<{
     <div className="top-chrome">
       <header className="top-bar">
         <div className="top-brand">
-          <img src="/icon.png" alt="EEWH-BERS" style={{ width: 24, height: 24, borderRadius: 6, flexShrink: 0 }} />
+          <img src={appIcon} alt="EEWH-BERS" style={{ width: 24, height: 24, borderRadius: 6, flexShrink: 0 }} />
           <span className="project-title" title={project.meta.projectName}>{project.meta.projectName}</span>
           <div className="mode-switch" role="group" aria-label="快速切換評估模式（綠建築空調 vs 建築能效）">
             <button
@@ -74,7 +77,6 @@ export const TopBar: React.FC<{
 
         <div className="top-actions">
           <button type="button" onClick={onOpenExcelImport}><FileSpreadsheet size={15} />匯入 Excel</button>
-          <button type="button" onClick={onImportPasc}><FileUp size={15} />PASC</button>
           <button type="button" className="btn-primary" onClick={onCalculate} disabled={calculating} title="重新計算（Ctrl+Enter）"><Calculator size={15} />{calculating ? '計算中…' : '計算'}</button>
           <button type="button" onClick={onOpenExport}><Download size={15} />輸出報表</button>
           <button type="button" className="btn-ghost" onClick={onToggleTheme} aria-label="切換亮暗主題">{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}</button>
@@ -201,8 +203,15 @@ export const LeftRail: React.FC<{
       {!collapsed && <div className="rail-group-label">總評與交付</div>}
       {item('overview', '07 能效總評與比較', <BarChart3 size={15} />, activeScenario.stale ? 'warn' : 'ok')}
       {item('export', '08 報表預覽與輸出', <FileOutput size={15} />, activeScenario.stale ? 'warn' : 'ok')}
-      <div style={{ marginTop: 'auto', borderTop: '1px solid var(--color-border)', paddingTop: 6 }}>
+      <div style={{ marginTop: 'auto', borderTop: '1px solid var(--color-border)', paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 8 }}>
         {item('catalog', `跨品牌設備／燈具庫 (${project.catalog.length})`, <BookOpen size={15} />)}
+        {!collapsed && (
+          <div className="rail-logos" title="國立高雄師範大學 × A.C.E Lab">
+            <img src={logoNknu} alt="國立高雄師範大學" style={{ height: 22 }} />
+            <span className="rail-logos-sep" />
+            <img src={logoAceLab} alt="A.C.E Lab" style={{ height: 24 }} />
+          </div>
+        )}
       </div>
     </aside>
   );
