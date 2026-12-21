@@ -9,7 +9,10 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "electron": "electron .",
-    "pack:win": "npm run build && electron-builder --win"
+    "build:engine": "python ../../packages/engine/build_binary.py",
+    "build:engine:mac": "python3 ../../packages/engine/build_binary.py",
+    "pack:win": "npm run build && npm run build:engine && electron-builder --win",
+    "pack:mac": "npm run build && npm run build:engine:mac && electron-builder --mac"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",
@@ -35,8 +38,29 @@
       "dist/**/*",
       "electron/**/*"
     ],
+    "extraResources": [
+      {
+        "from": "engine-dist",
+        "to": "engine-bin",
+        "filter": ["**/*"]
+      }
+    ],
     "win": {
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "target": [
+        "dmg",
+        "zip"
+      ]
     }
   }
 }

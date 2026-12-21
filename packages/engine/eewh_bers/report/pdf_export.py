@@ -25,12 +25,15 @@ def _ensure_cjk_font() -> str:
     global _CJK_FONT_NAME
     if _CJK_FONT_NAME:
         return _CJK_FONT_NAME
-    # Prefer crisp Windows Traditional Chinese font when available, else built-in CID font
-    win_candidates = [
+    # Cross-platform Traditional Chinese font candidates (Windows -> macOS -> Linux -> CID fallback)
+    candidates = [
         ("MSJH", Path(r"C:\Windows\Fonts\msjh.ttc")),
         ("MingLiU", Path(r"C:\Windows\Fonts\mingliu.ttc")),
+        ("PingFangTC", Path("/System/Library/Fonts/PingFang.ttc")),
+        ("STHeitiTC", Path("/System/Library/Fonts/STHeiti Medium.ttc")),
+        ("NotoSansCJK", Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")),
     ]
-    for name, path in win_candidates:
+    for name, path in candidates:
         if path.exists():
             try:
                 pdfmetrics.registerFont(TTFont(name, str(path), subfontIndex=0))
