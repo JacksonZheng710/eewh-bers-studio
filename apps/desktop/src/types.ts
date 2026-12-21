@@ -1,5 +1,5 @@
 export type AssessmentMode = 'eac_only' | 'bers_full';
-export type RulesetId = 'eewh_2023_bc' | 'eewh_2026_bc' | 'eewh_2026_rs' | 'bersn_2024' | 'eberse_2024';
+export type RulesetId = 'eewh_2019_bc' | 'eewh_2023_bc' | 'eewh_2026_bc' | 'eewh_2026_rs' | 'bersn_2024' | 'eberse_2024';
 export type EewhCategory = 'BC' | 'RS_DETACHED' | 'RS_APARTMENT' | 'GF';
 export type HscBuildingClass = 'general' | 'high_load' | 'special';
 export type EnvelopeMode = 'direct_input' | 'simplified_calc';
@@ -54,7 +54,7 @@ export interface IndividualAcUnit {
 export interface SavingTechSelection { code: string; enabled: boolean; areaRatio: number; customAlpha?: number | null; }
 
 export interface HvacConfig {
-  centralServedAreaM2: number; inacFactor: number; chillers: ChillerUnit[]; fans: FanUnit[];
+  centralServedAreaM2: number; inacFactor: number; eewh2019TFactor?: number; eewh2019RsFactor?: number; chillers: ChillerUnit[]; fans: FanUnit[];
   pumps: PumpUnit[]; vrfSystems: VrfSystem[]; individualUnits: IndividualAcUnit[]; savingTechs: SavingTechSelection[];
 }
 

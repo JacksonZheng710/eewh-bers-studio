@@ -12,7 +12,7 @@ def _uid(p: str) -> str:
 
 
 AssessmentMode = Literal["eac_only", "bers_full"]
-RulesetId = Literal["eewh_2023_bc", "eewh_2026_bc", "eewh_2026_rs", "bersn_2024", "eberse_2024"]
+RulesetId = Literal["eewh_2019_bc", "eewh_2023_bc", "eewh_2026_bc", "eewh_2026_rs", "bersn_2024", "eberse_2024"]
 EewhCategory = Literal["BC", "RS_DETACHED", "RS_APARTMENT", "GF"]
 HscBuildingClass = Literal["general", "high_load", "special"]
 ScenarioRole = Literal["baseline", "improved", "option"]
@@ -148,6 +148,8 @@ class SavingTechSelection(BaseModel):
 class HvacConfig(BaseModel):
     centralServedAreaM2: float = Field(default=0.0, ge=0.0)
     inacFactor: float = Field(default=1.0, ge=1.0, le=1.2)
+    eewh2019TFactor: float = Field(default=0.0, ge=0.0, le=1.0)
+    eewh2019RsFactor: float = Field(default=0.0, ge=0.0, le=1.0)
     chillers: list[ChillerUnit] = Field(default_factory=list)
     fans: list[FanUnit] = Field(default_factory=list)
     pumps: list[PumpUnit] = Field(default_factory=list)

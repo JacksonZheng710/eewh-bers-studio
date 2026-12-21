@@ -401,6 +401,48 @@ class EngineRegressionTests(unittest.TestCase):
             self.assertIn('val="標楷體"', styles)
             self.assertIn('rgb="FF000000"', styles)
 
+    def test_golden_eewh_2019_v3_bc_rs_gf_exact(self) -> None:
+        """Anonymized golden regression locking EEWH-2019 (3rd ed., 2nd printing) V3 BC/RS/GF exact values."""
+        from eewh_bers.models import (
+            BuildingMeta, ChillerUnit, FanUnit, HvacConfig, IndividualAcUnit,
+            Project, PumpUnit, SavingTechSelection, Scenario, SpaceItem,
+        )
+        # Reproduces official 2019 V3 hybrid case: central=3295 (EAC1=0.69), individual=2500 (EAC2=0.75) -> EAC=0.72
+        # Individual breakdown: 1~4 tier with weighted credit -> 0.7375 on 2000m2 + tier 5 (0.80) on 500m2 -> 0.75
+        scn = Scenario(
+            name="Eewh2019V3",
+            hvac=HvacConfig(
+                centralServedAreaM2=3295.0,
+                chillers=[ChillerUnit(tag="C1", chillerType="水冷離心", capacityUsrt=2600.0, cop=round(15978.0 / 2600.0, 5), copciOverride=round(15140.0 / 2600.0, 5), htFactor=1.012, inputPowerKw=1496.0, towerPowerKw=88.0)],
+                fans=[FanUnit(tag="F1", systemType="AHU", motorPowerKw=176.53, baselinePowerKw=round(176.53 / 0.698, 3))],
+                pumps=[PumpUnit(tag="P1", pumpRole="chilled", motorPowerKw=340.0, baselinePowerKw=round(340.0 / 0.878, 3))],
+                individualUnits=[
+                    IndividualAcUnit(tag="A1", capacityKw=10.0, cspf=5.5, efficiencyTier=1, servedAreaM2=500.0),
+                    IndividualAcUnit(tag="A2", capacityKw=10.0, cspf=5.0, efficiencyTier=2, servedAreaM2=500.0),
+                    IndividualAcUnit(tag="A3", capacityKw=10.0, cspf=4.5, efficiencyTier=3, servedAreaM2=500.0),
+                    IndividualAcUnit(tag="A4", capacityKw=10.0, cspf=4.0, efficiencyTier=4, servedAreaM2=500.0),
+                    IndividualAcUnit(tag="A5", capacityKw=10.0, cspf=3.5, efficiencyTier=5, servedAreaM2=500.0),
+                ],
+                savingTechs=[SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=0.22)],
+            ),
+        )
+        for cat, exp_rs42, exp_max in [("BC", 4.264, 16.0), ("RS_DETACHED", 2.500, 6.0), ("GF", 8.417, 18.0)]:
+            prj = Project(
+                assessmentMode="eac_only", rulesetId="eewh_2019_bc",
+                meta=BuildingMeta(projectName="AnonEewh2019V3", eewhCategory=cat),
+                spaces=[SpaceItem(floor="1F", name="Main", areaM2=5795.0, zoneCode="B2_OFFICE")],
+                scenarios=[scn.model_copy(deep=True)], activeScenarioId=scn.id,
+            )
+            r = calculate_all_scenarios(prj).scenarios[0].result
+            assert r is not None
+            self.assertAlmostEqual(r.eacCentral or 0.0, 0.69, places=2)
+            self.assertAlmostEqual(r.eacIndividual or 0.0, 0.75, places=2)
+            self.assertAlmostEqual(r.eacFinal, 0.72, places=2)
+            self.assertAlmostEqual(r.rs42ByEac, exp_rs42, places=3)
+            self.assertAlmostEqual(r.rs42Max, exp_max, places=1)
+            if cat == "GF":
+                self.assertAlmostEqual(r.gfRen2 or 0.0, 0.4676, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

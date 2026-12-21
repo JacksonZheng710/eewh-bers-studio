@@ -296,6 +296,39 @@ class Z3FormalInvariantProofs(unittest.TestCase):
             self.assertEqual(s.check(), z3.unsat, f"{label} RS3 must be monotonically non-decreasing in SCORE")
             s.pop()
 
+    def test_z3_inv08_eewh_2019_rs_bounds_monotonicity_and_threshold_jump(self) -> None:
+        """Prove EEWH-2019 RS (max 6.0, baseline 0.80) bounds, monotonicity, and jump discontinuity at EAC=0.80."""
+        s = z3.Solver()
+        e, e1, e2 = z3.Reals("e e1 e2")
+        rs2019 = lambda x: z3.If(
+            x > z3.RealVal("0.80"),
+            z3.RealVal(0),
+            z3.If(
+                10 * ((z3.RealVal("0.80") - x) / z3.RealVal("0.80")) + z3.RealVal("1.5") > 6,
+                z3.RealVal(6),
+                z3.If(
+                    10 * ((z3.RealVal("0.80") - x) / z3.RealVal("0.80")) + z3.RealVal("1.5") < 0,
+                    z3.RealVal(0),
+                    10 * ((z3.RealVal("0.80") - x) / z3.RealVal("0.80")) + z3.RealVal("1.5"),
+                ),
+            ),
+        )
+        # 1. Bounds [0, 6] for all real EAC
+        s.push()
+        s.add(z3.Or(rs2019(e) < 0, rs2019(e) > 6))
+        self.assertEqual(s.check(), z3.unsat, "EEWH-2019 RS must lie in [0, 6]")
+        s.pop()
+        # 2. Monotonicity: e1 <= e2 => rs2019(e1) >= rs2019(e2) everywhere (including across jump at 0.80!)
+        s.push()
+        s.add(e1 <= e2, rs2019(e1) < rs2019(e2))
+        self.assertEqual(s.check(), z3.unsat, "EEWH-2019 RS must be non-increasing in EAC")
+        s.pop()
+        # 3. Exact statutory jump at 0.80: at 0.80 -> 1.5, at any x > 0.80 -> 0.0; at 0.44 -> 6.0 (exact cap)
+        s.push()
+        s.add(z3.Or(rs2019(z3.RealVal("0.80")) != z3.RealVal("1.5"), rs2019(z3.RealVal("0.81")) != 0, rs2019(z3.RealVal("0.44")) != 6))
+        self.assertEqual(s.check(), z3.unsat, "EEWH-2019 RS anchor values at 0.44, 0.80, 0.81 must be exact")
+        s.pop()
+
 
 class HypothesisPropertyTests(unittest.TestCase):
     """Randomized property-based tests (>=200 examples per property)."""
@@ -719,6 +752,54 @@ class HypothesisPropertyTests(unittest.TestCase):
         self.assertAlmostEqual(xl_score, res.score, delta=0.2)
         self.assertAlmostEqual(xl_eui, res.euiStar, delta=0.2)
         self.assertAlmostEqual(xl_rs3, res.rs3Bers2026, delta=0.2)
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        cop=st.floats(min_value=3.5, max_value=8.5, allow_nan=False, allow_infinity=False),
+        rm_alpha=st.floats(min_value=0.0, max_value=0.35, allow_nan=False, allow_infinity=False),
+        ind_tier=st.sampled_from([1, 2, 3, 4]),
+        t_fac=st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False),
+        rs_fac=st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False),
+    )
+    def test_prop14_eewh_2019_14sheet_live_formulas_match_python(self, cop, rm_alpha, ind_tier, t_fac, rs_fac) -> None:
+        prj = create_demo_project()
+        prj.assessmentMode = "eac_only"
+        prj.rulesetId = "eewh_2019_bc"
+        prj.meta.eewhCategory = "RS_DETACHED"
+        scn = prj.scenarios[1]
+        scn.hvac.vrfSystems = []
+        scn.hvac.centralServedAreaM2 = 2000.0
+        scn.hvac.eewh2019TFactor = round(t_fac, 2)
+        scn.hvac.eewh2019RsFactor = round(rs_fac, 2)
+        scn.hvac.chillers = [ChillerUnit(tag="CH-1", chillerType="水冷離心", capacityUsrt=120.0, cop=round(cop, 2), copciOverride=5.6, htFactor=1.0, inputPowerKw=70.0, towerPowerKw=5.0)]
+        scn.hvac.fans = [FanUnit(tag="F-1", systemType="AHU", motorPowerKw=15.0, baselinePowerKw=22.0)]
+        scn.hvac.pumps = [PumpUnit(tag="P-1", pumpRole="chilled", motorPowerKw=12.0, baselinePowerKw=15.0)]
+        scn.hvac.individualUnits = [IndividualAcUnit(tag="AC-1", capacityKw=20.0, cspf=5.5, efficiencyTier=ind_tier, servedAreaM2=500.0)]
+        scn.hvac.savingTechs = [SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=round(rm_alpha, 3))]
+
+        calc = calculate_all_scenarios(prj)
+        res = calc.scenarios[1].result
+        assert res is not None
+        self.assertEqual(res.rs42Max, 6.0)
+
+        wb = openpyxl.load_workbook(BytesIO(build_excel_bytes(calc, scn.id, template_profile="eewh_2023_official")), data_only=False)
+        cache: dict[tuple[str, str], float | str] = {}
+        xl_eac = float(_eval_wb_cell(wb, "EAC評估表有簽證表版", "N37", cache))
+        xl_bc = float(_eval_wb_cell(wb, "系統得分(BC版)", "G5", cache))
+        xl_rs = float(_eval_wb_cell(wb, "透天住宅系統得分(RS版)", "G5", cache))
+        wb.close()
+
+        self.assertAlmostEqual(xl_eac, res.eacFinal, delta=0.015)
+        self.assertAlmostEqual(
+            xl_bc,
+            compute_rs42_score(xl_eac, "BC", ruleset_id="eewh_2019_bc", t_factor=scn.hvac.eewh2019TFactor, rs_factor=scn.hvac.eewh2019RsFactor),
+            delta=0.02,
+        )
+        self.assertAlmostEqual(
+            xl_rs,
+            compute_rs42_score(xl_eac, "RS_DETACHED", ruleset_id="eewh_2019_bc"),
+            delta=0.01,
+        )
 
 
 if __name__ == "__main__":

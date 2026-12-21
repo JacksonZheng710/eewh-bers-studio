@@ -26,6 +26,7 @@ class SavingTechRule:
 
 
 RULESET_VERSIONS: dict[str, dict[str, Any]] = {
+    "eewh_2019_bc": {"id": "eewh_2019_bc", "label": "EEWH 綠建築 (2019年版三版二刷 BC/RS/GF)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "綠建築評估手冊（2019年版第三版第二刷）日常節能指標 EAC / RS42 / Ren2"},
     "eewh_2023_bc": {"id": "eewh_2023_bc", "label": "EEWH 綠建築 (2023年版 BC/RS/GF)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "綠建築評估手冊（2023年版）日常節能指標 EAC / RS42 / Ren2"},
     "eewh_2026_bc": {"id": "eewh_2026_bc", "label": "EEWH 綠建築基本型 (2026年版 RS3)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.80, "reference": "2026年版綠建築評估手冊－基本型（以建築能效 BERS 換算 RS3）"},
     "eewh_2026_rs": {"id": "eewh_2026_rs", "label": "EEWH 綠建築住宿類 (2026年版 RS3)", "eac_min_floor": 0.40, "eac_pass_threshold": 0.90, "reference": "2026年版綠建築評估手冊－住宿類（以建築能效 BERS 換算 RS3）"},

@@ -52,12 +52,28 @@ def _finite(val: float, fallback: float = 1.0, lo: float = 0.0, hi: float = 10.0
     return fallback if (math.isnan(val) or math.isinf(val)) else max(lo, min(hi, val))
 
 
-def compute_rs42_score(eac: float, category: str, *, gf_cap: float = 18.0) -> float:
-    """Official EEWH-2023 RS42 / GF Ren2 score for a given EAC value."""
-    rule = EEWH_RS42_RULES.get(category, EEWH_RS42_RULES["BC"])
+def compute_rs42_score(
+    eac: float,
+    category: str,
+    *,
+    gf_cap: float = 18.0,
+    ruleset_id: str = "eewh_2023_bc",
+    t_factor: float = 0.0,
+    rs_factor: float = 0.0,
+) -> float:
+    """Official EEWH-2019 & EEWH-2023 RS42 / GF Ren2 score for a given EAC value."""
     if category == "GF":
         ren2 = max(0.0, min(1.0, 1.67 - 1.67 * eac))
         return round(ren2 * gf_cap, 3)
+    if ruleset_id == "eewh_2019_bc":
+        if category in ("RS_DETACHED", "RS_APARTMENT"):
+            if eac > 0.80:
+                return 0.0
+            raw = 10.0 * ((0.80 - eac) / 0.80) + 1.5
+            return round(max(0.0, min(6.0, raw)), 3)
+        raw = 53.3 * (0.80 - eac) * (1.0 + 0.1 * max(0.0, t_factor) * max(0.0, rs_factor))
+        return round(max(0.0, min(16.0, raw)), 3)
+    rule = EEWH_RS42_RULES.get(category, EEWH_RS42_RULES["BC"])
     raw = float(rule["coeff"]) * (float(rule["baseline"]) - eac)
     return round(max(0.0, min(float(rule["max_score"]), raw)), 3)
 
@@ -65,11 +81,12 @@ def compute_rs42_score(eac: float, category: str, *, gf_cap: float = 18.0) -> fl
 def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem], ruleset_id: str) -> EacOutput:
     out = EacOutput()
     rs = get_ruleset(ruleset_id)
+    is_2019 = ruleset_id == "eewh_2019_bc"
     cat = meta.eewhCategory
     cat_rule = EEWH_RS42_RULES.get(cat, EEWH_RS42_RULES["BC"])
     floor_min = float(rs["eac_min_floor"])
-    pass_limit = float(cat_rule["baseline"]) if cat in ("RS_DETACHED", "RS_APARTMENT") else float(rs["eac_pass_threshold"])
-    eac_digits = 2 if ruleset_id == "eewh_2023_bc" else 3
+    pass_limit = 0.80 if is_2019 else (float(cat_rule["baseline"]) if cat in ("RS_DETACHED", "RS_APARTMENT") else float(rs["eac_pass_threshold"]))
+    eac_digits = 2 if ruleset_id in ("eewh_2019_bc", "eewh_2023_bc") else 3
     citation = rs["reference"]
     space_area = {s.id: s.areaM2 * s.count for s in spaces if not s.isExempt}
     total_ac_area = sum(s.areaM2 * s.count for s in spaces if s.isAirConditioned and not s.isExempt)
@@ -178,16 +195,29 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
         is_res = meta.buildingType == "residential"
         e14 = 0.0
         if a14 > 0:
-            credit = (0.39 * tier_area[1] + 0.29 * tier_area[2] + 0.25 * tier_area[3] + 0.12 * tier_area[4]) / a14 * hvac.inacFactor
-            base_v = max(0.40, 1.0 - credit)
-            e14 = base_v if is_res else 0.90 * base_v
-        e5 = 0.90 if is_res else 0.80
+            raw_credit = (0.39 * tier_area[1] + 0.29 * tier_area[2] + 0.25 * tier_area[3] + 0.12 * tier_area[4]) / a14
+            if is_2019:
+                # EEWH-2019 (3rd ed., 2nd printing): no 0.90 non-res multiplier & no INAC
+                e14 = max(0.40, 1.0 - raw_credit)
+            else:
+                base_v = max(0.40, 1.0 - raw_credit * hvac.inacFactor)
+                e14 = base_v if is_res else 0.90 * base_v
+        e5 = 0.80 if is_2019 else (0.90 if is_res else 0.80)
         out.eac_individual = round(max(floor_min, (e14 * a14 + e5 * a5) / ind_area), eac_digits)
+        ind_formula = (
+            "[1 - (0.39Ar1+0.29Ar2+0.25Ar3+0.12Ar4)] 與五級(0.8)面積加權（2019年版）"
+            if is_2019
+            else (
+                "0.9×[1 - (0.39Ar1+0.29Ar2+0.25Ar3+0.12Ar4)×INAC] 與五級(0.8)面積加權"
+                if not is_res
+                else "[1 - (0.39Ar1+0.29Ar2+0.25Ar3+0.12Ar4)×INAC] 與五級(0.9)面積加權"
+            )
+        )
         out.provenance.append(FormulaProvenance(
             metric="eacIndividual", label="個別空調加權 EAC", value=out.eac_individual,
-            formula="0.9×[1 - (0.39Ar1+0.29Ar2+0.25Ar3+0.12Ar4)×INAC] 與五級(0.8)面積加權" if not is_res else "[1 - (0.39Ar1+0.29Ar2+0.25Ar3+0.12Ar4)×INAC] 與五級(0.9)面積加權",
+            formula=ind_formula,
             substituted=f"1~4級 {a14:.1f}m² (EAC={e14:.3f}) + 5級/吊隱 {a5:.1f}m² (EAC={e5:.2f}) → {out.eac_individual:.3f}",
-            citation=f"{citation}（表 2-4.14a / 2-4.16）",
+            citation=f"{citation}（個別空調 EAC）",
         ))
 
     # 4. Hybrid weighted EAC + EEWH-2023 RS42 / Ren2 + Acs / HSC checks
@@ -214,20 +244,26 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
             citation=citation,
         ))
 
-        # EEWH-2023 RS42 / GF Ren2 scoring
+        # EEWH-2019 / EEWH-2023 RS42 / GF Ren2 scoring
         is_central_dom = (eff_central_area / tw) > 0.50 if tw > 0 else False
         if cat == "GF":
             gf_cap = float(cat_rule["max_score"]) if is_central_dom else float(cat_rule["max_score_non_central"])
             out.gf_is_central_dominant = is_central_dom
             out.gf_ren2 = round(max(0.0, min(1.0, 1.67 - 1.67 * out.eac_final)), 4)
             out.rs42_max = gf_cap
+        elif is_2019 and cat in ("RS_DETACHED", "RS_APARTMENT"):
+            gf_cap = 6.0
+            out.rs42_max = 6.0
         else:
             gf_cap = float(cat_rule["max_score"])
             out.rs42_max = gf_cap
 
         sub_scores: list[tuple[str, float, float]] = []
         for kind, _, sub_eac, w in parts:
-            sc_i = compute_rs42_score(sub_eac, cat, gf_cap=gf_cap)
+            sc_i = compute_rs42_score(
+                sub_eac, cat, gf_cap=gf_cap, ruleset_id=ruleset_id,
+                t_factor=hvac.eewh2019TFactor, rs_factor=hvac.eewh2019RsFactor,
+            )
             if kind == "central":
                 out.rs42_central = sc_i
             elif kind == "vrf":
@@ -236,7 +272,10 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
                 out.rs42_individual = sc_i
             sub_scores.append((kind, sc_i, w))
 
-        out.rs42_by_eac = compute_rs42_score(out.eac_final, cat, gf_cap=gf_cap)
+        out.rs42_by_eac = compute_rs42_score(
+            out.eac_final, cat, gf_cap=gf_cap, ruleset_id=ruleset_id,
+            t_factor=hvac.eewh2019TFactor, rs_factor=hvac.eewh2019RsFactor,
+        )
         out.rs42_weighted = round(max(0.0, min(out.rs42_max, sum(sc * w for _, sc, w in sub_scores) / tw)), 3)
 
         if cat == "GF":
@@ -245,7 +284,22 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
                 metric="rs42ByEac", label="綠建築廠房空調節能得分（GF Ren2）", value=out.rs42_by_eac, unit="分",
                 formula="Ren2 = clamp(1.67 - 1.67 × EAC, 0, 1.0)；得分 = Ren2 × (18 中央型 / 9 非中央型)",
                 substituted=f"Ren2 = clamp(1.67 - 1.67×{out.eac_final:.3f}) = {out.gf_ren2:.4f} × {out.rs42_max:.0f} ({'中央型>50%' if is_central_dom else '非中央型≤50%'}) = {out.rs42_by_eac:.3f} 分",
-                citation="EEWH-GF 廠房類（2023年版）空調節能評估指標 Ren2",
+                citation=f"EEWH-GF 廠房類（{'2019' if is_2019 else '2023'}年版）空調節能評估指標 Ren2",
+            ))
+        elif is_2019 and cat in ("RS_DETACHED", "RS_APARTMENT"):
+            out.provenance.append(FormulaProvenance(
+                metric="rs42ByEac", label="綠建築空調系統得分 RS42（EEWH-2019 RS 住宿類）", value=out.rs42_by_eac, unit="分",
+                formula="EAC ≤ 0.80: clamp(10 × (0.80 - EAC) / 0.80 + 1.5, 0, 6.0)；EAC > 0.80: 0",
+                substituted=f"10 × ((0.80 - {out.eac_final:.2f}) / 0.80) + 1.5 = {out.rs42_by_eac:.3f} 分（滿分 6.0，分系統加權 {out.rs42_weighted:.3f} 分）",
+                citation="綠建築評估手冊－住宿類（2019年版）系統得分 RS42",
+            ))
+        elif is_2019:
+            mult_19 = 1.0 + 0.1 * hvac.eewh2019TFactor * hvac.eewh2019RsFactor
+            out.provenance.append(FormulaProvenance(
+                metric="rs42ByEac", label="綠建築空調系統得分 RS42（EEWH-2019 BC 基本型）", value=out.rs42_by_eac, unit="分",
+                formula="clamp(53.3 × (0.80 - EAC) × (1 + 0.1 × T × Rs), 0, 16.0)",
+                substituted=f"clamp(53.3 × (0.80 - {out.eac_final:.2f}) × {mult_19:.3f}, 0, 16.0) = {out.rs42_by_eac:.3f} 分（分系統加權 {out.rs42_weighted:.3f} 分）",
+                citation="綠建築評估手冊－基本型（2019年版三版二刷）系統得分 RS42",
             ))
         else:
             out.provenance.append(FormulaProvenance(

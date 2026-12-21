@@ -86,7 +86,7 @@ export default function App() {
     const nextRuleset: Project['rulesetId'] =
       mode === 'eac_only'
         ? (project.rulesetId === 'bersn_2024' || project.rulesetId === 'eberse_2024' ? 'eewh_2023_bc' : project.rulesetId)
-        : (project.rulesetId === 'eewh_2023_bc' ? 'eberse_2024' : project.rulesetId);
+        : (project.rulesetId === 'eewh_2019_bc' || project.rulesetId === 'eewh_2023_bc' ? 'eberse_2024' : project.rulesetId);
     const updated: Project = {
       ...project,
       assessmentMode: mode,
@@ -186,7 +186,7 @@ export default function App() {
                   </div>
                   <div className="form-grid">
                     <div className="field"><label>評估制度與法規版本</label><select value={project.rulesetId} onChange={(e) => setPrj((p) => ({ ...p, rulesetId: e.target.value as Project['rulesetId'] }))}>{rulesets.rulesets.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select></div>
-                    <div className="field"><label>綠建築空調計分類別（RS42 / Ren2）</label><select value={project.meta.eewhCategory || 'BC'} onChange={(e) => setPrj((p) => ({ ...p, meta: { ...p.meta, eewhCategory: e.target.value as Project['meta']['eewhCategory'] } }))}><option value="BC">EEWH-BC 基本型（滿分 16 分）</option><option value="RS_DETACHED">EEWH-RS 透天住宅（滿分 5 分）</option><option value="RS_APARTMENT">EEWH-RS 集合住宅（滿分 4 分）</option><option value="GF">EEWH-GF 廠房類（Ren2×18/9 分）</option></select></div>
+                    <div className="field"><label>綠建築空調計分類別（RS42 / Ren2）</label><select value={project.meta.eewhCategory || 'BC'} onChange={(e) => setPrj((p) => ({ ...p, meta: { ...p.meta, eewhCategory: e.target.value as Project['meta']['eewhCategory'] } }))}><option value="BC">EEWH-BC 基本型（滿分 16 分）</option><option value="RS_DETACHED">{project.rulesetId === 'eewh_2019_bc' ? 'EEWH-2019 RS 住宿類（滿分 6 分，基準 0.80）' : 'EEWH-RS 透天住宅（滿分 5 分）'}</option><option value="RS_APARTMENT">{project.rulesetId === 'eewh_2019_bc' ? 'EEWH-2019 RS 集合住宅（同 6 分制，基準 0.80）' : 'EEWH-RS 集合住宅（滿分 4 分）'}</option><option value="GF">EEWH-GF 廠房類（Ren2×18/9 分）</option></select></div>
                     <div className="field"><label>建築類別</label><select value={project.meta.buildingType} onChange={(e) => setPrj((p) => ({ ...p, meta: { ...p.meta, buildingType: e.target.value as 'non_residential' | 'residential' } }))}><option value="non_residential">非住宅類建築</option><option value="residential">住宅類建築</option></select></div>
                     <div className="field"><label>案件名稱</label><input type="text" value={project.meta.projectName} onChange={(e) => setPrj((p) => ({ ...p, meta: { ...p.meta, projectName: e.target.value } }))} /></div>
                     <div className="field"><label>縣市（自動帶入 UR）</label><select value={project.meta.city} onChange={(e) => { const city = e.target.value; setPrj((p) => ({ ...p, meta: { ...p.meta, city, ur: rulesets.cities.find((c) => c.name === city)?.ur ?? p.meta.ur } })); }}>{rulesets.cities.map((c) => <option key={c.name} value={c.name}>{c.name} (UR={c.ur})</option>)}</select></div>
@@ -231,9 +231,16 @@ export default function App() {
                 <div className="card">
                   <div className="card-header">
                     <h2 className="card-title">03 空調系統 EAC（{activeScn.name}）</h2>
-                    <div style={{ display: 'flex', gap: 10, fontSize: 12.5, alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: 10, fontSize: 12.5, alignItems: 'center', flexWrap: 'wrap' }}>
                       <label>中央面積(m²): <input type="number" className="num" style={{ width: 88 }} value={activeScn.hvac.centralServedAreaM2} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, centralServedAreaM2: num(e.target.value) } }))} /></label>
-                      <label>INAC: <select value={activeScn.hvac.inacFactor} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, inacFactor: num(e.target.value, 1) } }))}><option value={1}>1.0</option><option value={1.2}>1.2 (既有)</option></select></label>
+                      {project.rulesetId === 'eewh_2019_bc' ? (
+                        <>
+                          <label title="2019 BC 選填倍率 (1+0.1×T×Rs)">2019 T: <input type="number" step="0.1" min={0} max={1} className="num" style={{ width: 58 }} value={activeScn.hvac.eewh2019TFactor ?? 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, eewh2019TFactor: num(e.target.value) } }))} /></label>
+                          <label title="2019 BC 選填倍率 (1+0.1×T×Rs)">Rs: <input type="number" step="0.1" min={0} max={1} className="num" style={{ width: 58 }} value={activeScn.hvac.eewh2019RsFactor ?? 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, eewh2019RsFactor: num(e.target.value) } }))} /></label>
+                        </>
+                      ) : (
+                        <label>INAC: <select value={activeScn.hvac.inacFactor} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, inacFactor: num(e.target.value, 1) } }))}><option value={1}>1.0</option><option value={1.2}>1.2 (既有)</option></select></label>
+                      )}
                     </div>
                   </div>
                   <div className="subtabs">

@@ -38,7 +38,7 @@ def compute_scenario_input_hash(project: Project, scenario: Scenario, *, shared_
     hv, env = scenario.hvac, scenario.envelope
     payload = (
         shared_digest if shared_digest is not None else _hash_shared(project),
-        hv.centralServedAreaM2, hv.inacFactor,
+        hv.centralServedAreaM2, hv.inacFactor, hv.eewh2019TFactor, hv.eewh2019RsFactor,
         [(c.id, c.tag, c.chillerType, c.capacityUsrt, c.cop, c.copciOverride, c.htFactor, c.inputPowerKw, c.towerPowerKw, c.units, tuple(c.servedSpaceIds)) for c in hv.chillers],
         [(f.id, f.tag, f.systemType, f.mode, f.airflowCmm, f.staticPressurePa, f.motorPowerKw, f.baselinePowerKw, f.units) for f in hv.fans],
         [(p.id, p.tag, p.pumpRole, p.flowLpm, p.headM, p.motorPowerKw, p.baselinePowerKw, p.units) for p in hv.pumps],

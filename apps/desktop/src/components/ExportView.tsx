@@ -67,7 +67,7 @@ export const ExportView: React.FC<{
           <div className="field">
             <label>Excel 報表模板格式</label>
             <select value={excelProfile} onChange={(e) => setExcelProfile(e.target.value as typeof excelProfile)}>
-              <option value="eewh_2023_official">官方 EEWH-BCRSGF 2023v3.13（14 工作表全活公式）</option>
+              <option value="eewh_2023_official">官方 EEWH 14 工作表活公式（自動對齊 2019 / 2023）</option>
               <option value="ebers_official">官方 E-BERSe 建築能效計算表（3 工作表全活公式）</option>
               <option value="studio_standard">精簡標準版（8 工作表整合版）</option>
             </select>
