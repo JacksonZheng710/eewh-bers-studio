@@ -282,8 +282,10 @@ export default function App() {
                       { key: 'spaceName', label: '空間名稱', type: 'text', width: 165 }, { key: 'fixtureModel', label: '燈具型號規格', type: 'text' },
                       { key: 'wattsPerUnit', label: '單盞W', type: 'number', width: 86, step: '0.5', min: 0 }, { key: 'quantity', label: '數量', type: 'number', width: 76, min: 0 },
                       { key: 'tw', label: '總瓦數W', type: 'computed', width: 88, render: (r) => (r.wattsPerUnit * r.quantity).toFixed(0) },
-                      { key: 'controlFactor', label: '控制係數', type: 'number', width: 88, step: '0.05', min: 0.5, max: 1 },
-                      { key: 'ew', label: '有效瓦數W', type: 'computed', width: 92, render: (r) => <strong>{(r.wattsPerUnit * r.quantity * r.controlFactor).toFixed(0)}</strong> },
+                      { key: 'controlFactor', label: '控制係數', type: 'number', width: 82, step: '0.05', min: 0.5, max: 1 },
+                      { key: 'sampledAreaM2', label: '取樣面積', type: 'number', width: 82, step: '0.1', placeholder: '選填' },
+                      { key: 'lpdBaseOverride', label: '基準LPD', type: 'number', width: 76, step: '0.5', placeholder: '分區' },
+                      { key: 'ew', label: '有效瓦數W', type: 'computed', width: 88, render: (r) => <strong>{(r.wattsPerUnit * r.quantity * r.controlFactor).toFixed(0)}</strong> },
                     ]}
                     onUpdateRow={(id, patch) => setScn((s) => ({ ...s, lighting: patchList(s.lighting, id, patch) }))}
                     onAddRow={() => setScn((s) => ({ ...s, lighting: [...s.lighting, { id: uid('lgt'), spaceId: project.spaces[0]?.id || '', spaceName: project.spaces[0]?.name || '', fixtureModel: 'LED 平板燈 32W', wattsPerUnit: 32, quantity: 10, controlFactor: 1, notes: '' }] }))}

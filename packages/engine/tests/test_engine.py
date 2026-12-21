@@ -169,6 +169,41 @@ class EngineRegressionTests(unittest.TestCase):
         self.assertEqual(r4.status_code, 200)
         self.assertGreater(len(r4.content), 5000)
 
+    def test_golden_eberse_sampling_and_rm_above_025(self) -> None:
+        """Anonymized golden regression locking Rm>0.25 & E-BERSe sampled lighting LPDi."""
+        from eewh_bers.models import (
+            BuildingMeta, ChillerUnit, EnvelopeConfig, EnvelopeDirectInput, FanUnit,
+            HvacConfig, IndividualAcUnit, LightingEntry, Project, PumpUnit,
+            SavingTechSelection, Scenario, SpaceItem,
+        )
+        scn = Scenario(
+            name="AnonGolden",
+            hvac=HvacConfig(
+                centralServedAreaM2=1987.1, inacFactor=1.2,
+                chillers=[ChillerUnit(tag="CH-1", chillerType="水冷螺旋", capacityUsrt=79.9, cop=5.15, copciOverride=5.0, htFactor=1.1, inputPowerKw=54.6, towerPowerKw=5.595)],
+                fans=[FanUnit(tag="F-ALL", systemType="AHU", motorPowerKw=16.253, baselinePowerKw=38.5)],
+                pumps=[PumpUnit(tag="P-ALL", pumpRole="chilled", motorPowerKw=13.055, baselinePowerKw=11.91)],
+                individualUnits=[IndividualAcUnit(tag="IND-1", capacityKw=40.0, cspf=5.8, efficiencyTier=1, servedAreaM2=432.1033)],
+                savingTechs=[SavingTechSelection(code="T01", enabled=True, areaRatio=1.0, customAlpha=0.28)],
+            ),
+            lighting=[LightingEntry(spaceName="ZoneA", fixtureModel="LED", wattsPerUnit=17827.0, quantity=1, controlFactor=1.0, sampledAreaM2=2097.3, lpdBaseOverride=15.0)],
+            envelope=EnvelopeConfig(mode="direct_input", direct=EnvelopeDirectInput(eevValue=0.20)),
+        )
+        prj = Project(
+            rulesetId="eberse_2024",
+            meta=BuildingMeta(projectName="AnonEberseGolden", city="南投縣", ur=0.70, beta1=0.474, cfe=0.90, es=0.05),
+            spaces=[SpaceItem(floor="1F", name="Office", areaM2=2378.9033, zoneCode="B2_OFFICE")],
+            scenarios=[scn], activeScenarioId=scn.id,
+        )
+        res = calculate_all_scenarios(prj).scenarios[0].result
+        assert res is not None
+        self.assertAlmostEqual(res.eacRmCredit, 0.28, places=3)
+        self.assertAlmostEqual(res.eacFinal, 0.543, delta=0.005)
+        self.assertAlmostEqual(res.elFinal, 0.567, delta=0.002)
+        self.assertAlmostEqual(res.score, 83.3, delta=0.3)
+        self.assertEqual(res.grade, "1")
+        self.assertAlmostEqual(res.euiStar, 36.95, delta=0.1)
+
 
 if __name__ == "__main__":
     unittest.main()

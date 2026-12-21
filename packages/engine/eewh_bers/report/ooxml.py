@@ -236,7 +236,7 @@ def build_excel_bytes(project: Project, scenario_id: str | None = None) -> bytes
         alpha = sel.customAlpha if (sel and sel.customAlpha is not None) else rule.alpha
         s4.append((r, 4, [rule.code, rule.label, "✓ 採用" if en else "未採用", alpha, sel.areaRatio if en else 0.0, f"=D{r}*E{r}"]))
         r += 1
-    s4.append((r, 2, ["總節能優惠 Rm", "", "", "", "", f"=MIN(0.25,SUM(F{t0}:F{r-1}))"]))
+    s4.append((r, 2, ["總節能優惠 Rm", "", "", "", "", f"=MIN(0.5,SUM(F{t0}:F{r-1}))"]))
 
     # Sheet 5: 空間分區與照明EL
     s5: list[tuple[int, int, list[Any]]] = [(1, 5, ["建築空間耗能分區面積表"]), (2, 1, ["樓層", "空間名稱", "間數", "單間面積(m²)", "合計面積(m²)", "耗能分區", "空調區", "免評估", "AEUI", "LEUI", "EEUI", "基準LPD"])]

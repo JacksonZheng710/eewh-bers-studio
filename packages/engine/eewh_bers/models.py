@@ -156,6 +156,8 @@ class LightingEntry(BaseModel):
     wattsPerUnit: float = Field(default=36.0, ge=0.0)
     quantity: int = Field(default=1, ge=0)
     controlFactor: float = Field(default=1.0, ge=0.5, le=1.0)
+    sampledAreaM2: float | None = Field(default=None, ge=0.0)
+    lpdBaseOverride: float | None = Field(default=None, ge=0.0)
     notes: str = ""
 
 

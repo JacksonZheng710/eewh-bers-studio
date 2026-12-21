@@ -56,7 +56,8 @@ export interface HvacConfig {
 
 export interface LightingEntry {
   id: string; spaceId: string; spaceName: string; fixtureModel: string;
-  wattsPerUnit: number; quantity: number; controlFactor: number; notes: string;
+  wattsPerUnit: number; quantity: number; controlFactor: number;
+  sampledAreaM2?: number | null; lpdBaseOverride?: number | null; notes: string;
 }
 
 export interface EnvelopeConfig {

@@ -44,7 +44,7 @@ def compute_scenario_input_hash(project: Project, scenario: Scenario, *, shared_
         [(v.id, v.tag, v.outdoorCapacityKw, v.indoorTotalCapacityKw, v.cspf, v.cspfBaseOverride, v.inputPowerKw, v.horizontalPipeM, v.verticalPipeM, v.bendCount, v.branchCount, v.servedAreaM2, tuple(v.servedSpaceIds)) for v in hv.vrfSystems],
         [(u.id, u.tag, u.acCategory, u.capacityKw, u.cspf, u.inputPowerKw, u.efficiencyTier, u.units, u.servedAreaM2, tuple(u.servedSpaceIds)) for u in hv.individualUnits],
         [(t.code, t.enabled, t.areaRatio, t.customAlpha) for t in hv.savingTechs],
-        [(l.id, l.spaceId, l.wattsPerUnit, l.quantity, l.controlFactor) for l in scenario.lighting],
+        [(l.id, l.spaceId, l.wattsPerUnit, l.quantity, l.controlFactor, l.sampledAreaM2, l.lpdBaseOverride) for l in scenario.lighting],
         env.mode, env.direct.eevValue, env.direct.envload, env.direct.req, env.direct.sourceNote,
         env.simplified.roofAreaM2, env.simplified.roofUValue, env.simplified.wallAreaM2,
         env.simplified.windowAreaM2, env.simplified.windowShgc, env.simplified.shadingFactorKi,
@@ -56,23 +56,29 @@ def compute_scenario_input_hash(project: Project, scenario: Scenario, *, shared_
 def _calc_lighting(entries: list[LightingEntry], eval_area: float, baseline_watts: float, citation: str):
     diags: list[DiagnosticItem] = []
     provs: list[FormulaProvenance] = []
-    if eval_area <= 0:
+    sampled_area = sum(e.sampledAreaM2 for e in entries if e.sampledAreaM2 and e.sampledAreaM2 > 0)
+    if sampled_area > 0:
+        eff_area = sampled_area
+        eff_base_w = sum(e.sampledAreaM2 * (e.lpdBaseOverride if (e.lpdBaseOverride and e.lpdBaseOverride > 0) else 15.0) for e in entries if e.sampledAreaM2 and e.sampledAreaM2 > 0)
+    else:
+        eff_area, eff_base_w = eval_area, baseline_watts
+    if eff_area <= 0:
         diags.append(DiagnosticItem(id="diag_lgt_no_area", severity="warning", module="spaces", message="尚未輸入有效的評估樓地板面積，照明 EL 暫以 1.00 估算。"))
         return 0.0, 0.0, 12.0, 1.0, provs, diags
-    base_lpd = round(baseline_watts / eval_area, 2)
+    base_lpd = round(eff_base_w / eff_area, 2)
     if not entries:
         diags.append(DiagnosticItem(id="diag_lgt_empty", severity="warning", module="lighting", message="尚未輸入燈具清單，照明效率 EL 暫以 1.00 估算。"))
         return 0.0, 0.0, base_lpd, 1.0, provs, diags
     total_w = sum(e.wattsPerUnit * e.quantity for e in entries)
     eff_w = sum(e.wattsPerUnit * e.quantity * e.controlFactor for e in entries)
-    avg_lpd = round(total_w / eval_area, 2)
-    el = round(max(0.20, min(2.0, eff_w / baseline_watts)), 3) if baseline_watts > 0 else 1.0
+    avg_lpd = round(total_w / eff_area, 2)
+    el = round(max(0.20, min(2.0, eff_w / eff_base_w)), 3) if eff_base_w > 0 else 1.0
     if el > 1.0:
         diags.append(DiagnosticItem(id="diag_lgt_high", severity="warning", module="lighting", message=f"目前照明效率 EL = {el:.3f} 高於基準 1.00（平均 LPD {avg_lpd:.2f} vs 基準 {base_lpd:.2f} W/m²）。"))
     provs.append(FormulaProvenance(
         metric="elFinal", label="照明系統節能效率 EL", value=el,
-        formula="EL = Σ(燈具瓦數 × 數量 × 控制係數) / Σ(評估面積 × 分區基準 LPD)",
-        substituted=f"{eff_w:.1f} W / {baseline_watts:.1f} W (平均 LPD {avg_lpd:.2f} / 基準 {base_lpd:.2f} W/m²) = {el:.3f}",
+        formula="EL = Σ(燈具瓦數 × 數量 × 控制係數) / Σ(取樣或評估面積 × 基準 LPD)",
+        substituted=f"{eff_w:.1f} W / {eff_base_w:.1f} W (平均 LPD {avg_lpd:.2f} / 基準 {base_lpd:.2f} W/m²) = {el:.3f}",
         citation=f"{citation}（照明系統節能效率 EL）",
     ))
     return round(total_w, 1), avg_lpd, base_lpd, el, provs, diags

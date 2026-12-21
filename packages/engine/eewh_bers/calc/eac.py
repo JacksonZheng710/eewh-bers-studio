@@ -78,7 +78,7 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
         sum_ppi += ppi
         sum_ppci += ppci
 
-    rm = min(0.25, sum(((s.customAlpha if s.customAlpha is not None else (SAVING_TECH_MAP[s.code].alpha if s.code in SAVING_TECH_MAP else 0.0)) * max(0.0, min(1.0, s.areaRatio))) for s in hvac.savingTechs if s.enabled))
+    rm = min(0.50, sum(((s.customAlpha if s.customAlpha is not None else (SAVING_TECH_MAP[s.code].alpha if s.code in SAVING_TECH_MAP else 0.0)) * max(0.0, min(1.0, s.areaRatio))) for s in hvac.savingTechs if s.enabled))
     out.rm_credit = round(rm, 4)
 
     central_area = hvac.centralServedAreaM2 or sum(space_area.get(sid, 0.0) for ch in hvac.chillers for sid in set(ch.servedSpaceIds))
