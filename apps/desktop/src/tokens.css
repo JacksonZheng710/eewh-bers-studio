@@ -1,0 +1,87 @@
+/* Synced with design-system/eewh-bers-studio/tokens.css */
+:root {
+  --color-background: #F8FAFC;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #0F172A;
+  --color-muted: #F1F5F9;
+  --color-muted-foreground: #475569;
+
+  --color-primary: #047857;
+  --color-primary-hover: #065F46;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #1E293B;
+  --color-on-secondary: #FFFFFF;
+  --color-accent: #059669;
+  --color-on-accent: #FFFFFF;
+  --color-accent-soft: rgba(5, 150, 105, 0.10);
+
+  --color-foreground: #0F172A;
+  --color-border: #E2E8F0;
+  --color-border-strong: #CBD5E1;
+  --color-ring: #059669;
+
+  --status-ok-fg: #047857;
+  --status-ok-bg: #ECFDF5;
+  --status-warn-fg: #B45309;
+  --status-warn-bg: #FEF3C7;
+  --status-danger-fg: #DC2626;
+  --status-danger-bg: #FEE2E2;
+  --status-info-fg: #0369A1;
+  --status-info-bg: #E0F2FE;
+
+  --bers-1plus-bg: #065F46;
+  --bers-1-bg: #047857;
+  --bers-2-bg: #15803D;
+  --bers-3-bg: #4D7C0F;
+  --bers-4-bg: #A16207;
+  --bers-5-bg: #C2410C;
+  --bers-6-bg: #B91C1C;
+  --bers-7-bg: #7F1D1D;
+  --bers-badge-fg: #FFFFFF;
+
+  --font-body: "IBM Plex Sans", "Noto Sans TC", "Microsoft JhengHei UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --row-height: 36px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 10px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 12px 24px rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="dark"] {
+  --color-background: #0F172A;
+  --color-card: #1B2336;
+  --color-card-foreground: #F8FAFC;
+  --color-muted: #272F42;
+  --color-muted-foreground: #94A3B8;
+
+  --color-primary: #22C55E;
+  --color-primary-hover: #4ADE80;
+  --color-on-primary: #0F172A;
+  --color-secondary: #334155;
+  --color-on-secondary: #F8FAFC;
+  --color-accent: #22C55E;
+  --color-on-accent: #0F172A;
+  --color-accent-soft: rgba(34, 197, 94, 0.16);
+
+  --color-foreground: #F8FAFC;
+  --color-border: #334155;
+  --color-border-strong: #475569;
+  --color-ring: #4ADE80;
+
+  --status-ok-fg: #4ADE80;
+  --status-ok-bg: rgba(34, 197, 94, 0.16);
+  --status-warn-fg: #FBBF24;
+  --status-warn-bg: rgba(251, 191, 36, 0.16);
+  --status-danger-fg: #F87171;
+  --status-danger-bg: rgba(239, 68, 68, 0.18);
+  --status-info-fg: #38BDF8;
+  --status-info-bg: rgba(56, 189, 248, 0.16);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 14px 28px rgba(0, 0, 0, 0.6);
+}

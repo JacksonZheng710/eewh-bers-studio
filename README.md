@@ -1,29 +1,52 @@
 # EEWH-BERS Studio（台灣綠建築空調 EAC 與建築能效評估系統）
 
-> **目前階段**：架構與 UI/UX 設計規劃定案（尚未實作應用程式碼）。完整規劃請見：
+> **目前階段**：MVP v0.1.0 已完成可運作核心引擎、桌面工作台 UI、Excel／PASC 匯入與三格式報表輸出（`.xlsx`／`.docx`／`.pdf`）。
 > - 架構藍圖：[docs/architecture-blueprint.md](./docs/architecture-blueprint.md)
 > - 架構決策紀錄：[docs/decision-log.md](./docs/decision-log.md)
 > - UI/UX 介面與互動規格：[docs/ui-ux-spec.md](./docs/ui-ux-spec.md)
 > - 設計系統主檔：[design-system/eewh-bers-studio/MASTER.md](./design-system/eewh-bers-studio/MASTER.md)
 
-## 專案定位
+## 核心功能（v0.1.0 MVP）
 
-本系統為自有／顧問團隊使用的**跨品牌**桌面計算與報表軟體，將台灣 **EEWH 綠建築日常節能空調指標（EAC）** 與 **建築能效評估系統（BERSn 新建／E-BERSe 既有專家評估）** 整合為同一套模組化系統：
+- **模組化雙模式**：支援「僅算綠建築空調 EAC」精簡模式與「完整建築能效評估 BERS（BERSn 2024／E-BERSe 2024）」模式自由切換。
+- **混合空調 EAC 引擎**：支援冰水主機（2.1 主機 COP/COPci、2.2 風機 PFi/PFci、2.3 水泵 PPi/PPci、冷卻水塔、表 2-4.8 節能技術 Rm）＋ VRF（等效配管損耗與連結率檢核）＋ 個別／箱型空調（表 2-4.14a／2-4.16 面積加權）混搭計算。
+- **照明 EL ＋ 雙軌外殼 EEV ＋ BERS 總評**：支援空間與燈具清單計算、外殼「外部值直入／內建簡易自算」雙軌保留切換，並完整算至 `SI*`、`SCORE`、`EUIn/EUIg/EUImax`、`EUI*`、`CEI*`、`TEUI` 與 `1+～7` 級。
+- **原生多方案對照**：同一棟建物共用空間面積，可建立「改善前／改善後／設計方案 A·B」並排比較節能率、年節電量與減碳量。
+- **Excel 直接匯入精靈 ＋ 剪貼簿貼上 ＋ PASC-TW 匯入**：支援直接上傳 `.xlsx` 自動辨識工作表與欄位對應，亦支援在表格中直接 `Ctrl+V` 多列貼上或匯入 `PASC-TW` 專案資料夾。
+- **三格式報表輸出**：官方對應 7 工作表 `.xlsx`（保留動態合計／效率比／BERS 公式）、可編輯 `.docx` 評定申請書草稿（附照片／平面圖佔位區）、以及支援繁體中文的離線 `.pdf` 報告。
 
-- **單獨計算綠建築空調**：建立空間與空調系統即可獨立產出官方格式 EAC 計算書（`.xlsx`／`.pdf`）。
-- **完整建築能效評估**：在同一個專案接續補填照明（EL）、外殼（EEV 雙軌自算或輸入）與分區面積，直接計算 EUI／SCORE／能效等級（1+～7 級）並產出評定申請書草稿（`.docx`）與計算表（`.xlsx`／`.pdf`）。
-- **原生多方案比較**：同一建物支援「改善前（現況）／改善後（候選／標章）／設計方案 A、B」並排比較。
+## 快速啟動
 
-## 與 PASC-TW（松下熱負荷選機軟體）的邊界
+### 1. 啟動 Python 計算引擎
 
-- **PASC-TW (`ui-outline`)** 維持為松下品牌／經銷商專用的獨立專案與 Repo（熱負荷、DXF 圈選、松下選機，以及保留小幅維護的松下 DX／VRF 簡易 EAC）。
-- **本專案 (`eewh-bers-studio`)** 為完全獨立的 Private Repo，涵蓋跨品牌冰水主機＋風機＋水泵＋VRF＋個別空調＋照明＋外殼與完整評定報表，並支援匯入 PASC-TW 專案檔（空間面積、熱負荷、輪廓）與通用 Excel 表格。
+```powershell
+cd packages\engine
+pip install -e ".[dev]"
+python -m eewh_bers
+```
 
-## 規劃技術棧
+預設監聽 `http://127.0.0.1:8788`。執行單元測試：
 
-- **桌面端**：Electron + React + TypeScript（沿用已驗證的離線桌面架構）
-- **計算與報表引擎**：Python + FastAPI（`pydantic`、`openpyxl`、`python-docx`、離線 PDF 輸出）
-- **版控與發佈**：GitHub Private Repo + GitHub Actions 自動測試與打包 Windows 安裝檔（Releases）
+```powershell
+cd packages\engine
+python -m unittest discover -s tests -v
+```
+
+### 2. 啟動桌面工作台 UI
+
+```powershell
+cd apps\desktop
+npm install
+npm run dev:ui
+```
+
+開啟 `http://127.0.0.1:5188` 即可操作；或以 Electron 桌面版啟動（會自動拉起 Python 引擎）：
+
+```powershell
+cd apps\desktop
+npm run build
+npm run electron
+```
 
 ## 機密資料守則
 
