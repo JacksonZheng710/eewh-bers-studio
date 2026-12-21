@@ -8,7 +8,7 @@ import { OverviewDashboard } from './components/OverviewDashboard';
 import { ReviewModePanel } from './components/ReviewModePanel';
 import { SchemaGrid } from './components/SchemaGrid';
 import { KpiStrip, LeftRail, TopBar } from './components/ShellChrome';
-import type { AssessmentMode, CatalogItem, ChillerUnit, DrawingCandidate, EvidenceImage, FanUnit, FormulaProvenance, HourlyLoadRow, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, SavingTechSelection, Scenario, ScenarioComparison, SpaceItem, UpdateCheckResult, VrfSystem } from './types';
+import type { AssessmentMode, CatalogItem, ChillerUnit, DrawingCandidate, EvidenceImage, FanUnit, FormulaProvenance, HourlyLoadRow, HvacConfig, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, SavingTechSelection, Scenario, ScenarioComparison, SpaceItem, UpdateCheckResult, VrfSystem } from './types';
 import { compressImageFile } from './utils/imageCompress';
 import { buildStarterProject, SAVING_TECH_SPEC_TEMPLATES, type StarterTemplateKind } from './utils/templates';
 
@@ -550,13 +550,59 @@ export default function App() {
                 </div>
               )}
 
-              {section === 'hvac' && (
+              {section === 'hvac' && (() => {
+                const is2019 = project.rulesetId === 'eewh_2019_bc';
+                const verKey: '2019' | '2023' = is2019 ? '2019' : '2023';
+                const activeSavingTechRules = rulesets.savingTechsByVersion?.[verKey] || rulesets.savingTechs;
+                const activePdTable = rulesets.pdTablesByVersion?.[verKey] || [];
+                const pdPaMap = Object.fromEntries(activePdTable.map((x) => [x.code, x.pdPa]));
+                const chillerAreaSum = activeScn.hvac.chillers.reduce((acc, ch) => acc + (ch.servedAreaM2 || 0), 0) || activeScn.hvac.centralServedAreaM2 || 0;
+                const vrfAreaSum = activeScn.hvac.vrfSystems.reduce((acc, v) => acc + (v.servedAreaM2 || 0), 0);
+                const totalCentralArea = chillerAreaSum + vrfAreaSum;
+                const totalChillerUsrt = activeScn.hvac.chillers.reduce((acc, ch) => acc + ch.capacityUsrt * Math.max(1, ch.units), 0);
+                const waterCooledUsrt = activeScn.hvac.chillers.reduce((acc, ch) => acc + ((ch.chillerType || '').includes('氣冷') ? 0 : ch.capacityUsrt * Math.max(1, ch.units)), 0);
+                const climateIdx = ['台北市', '新北市', '基隆市', '桃園市', '新竹市', '新竹縣', '宜蘭縣'].includes(project.meta.city) ? 0
+                  : ['苗栗縣', '台中市', '彰化縣', '南投縣', '雲林縣', '花蓮縣'].includes(project.meta.city) ? 1 : 2;
+                const computeFanPfci = (f: FanUnit) => {
+                  const sub = (f.fanSubType === 'ahu' || !f.fanSubType) && f.systemType === 'FCU' ? 'fcu_concealed' : (f.fanSubType || 'ahu');
+                  const saiLps = (f.airflowCmm || 0) * 1000 / 60;
+                  if (saiLps <= 0) return 0;
+                  const coeffMap: Record<string, number> = { ahu: 0.0021, fcu_concealed: 0.000841, fcu_exposed: 0.000663, split_concealed: 0.000448, split_exposed: 0.000194 };
+                  let pwi = saiLps * (coeffMap[sub] ?? 0.0021);
+                  if (sub === 'ahu') {
+                    const pdPa = (f.pdItems || []).reduce((s, c) => s + (pdPaMap[c] || 0), 0) + (f.pdCustomPa || 0);
+                    pwi += (pdPa * saiLps) / 650000;
+                  }
+                  const fme = Math.max(0.5, Math.min(1.0, f.fmeEfficiency || (sub === 'ahu' ? 0.865 : 1.0)));
+                  return (pwi / fme) * Math.max(1, f.units);
+                };
+                const computePumpPpci = (p: PumpUnit) => {
+                  const isCond = p.pumpRole === 'condenser';
+                  const rt = (p.servedCapacityUsrt && p.servedCapacityUsrt > 0) ? p.servedCapacityUsrt * Math.max(1, p.units) : (isCond ? (waterCooledUsrt || totalChillerUsrt) : totalChillerUsrt);
+                  const kw = rt * 3.516;
+                  return isCond ? (0.372 * 0.0427 * kw) : (0.698 * 0.0379 * kw);
+                };
+                const activeDepSet = new Set<string>();
+                for (const r of activeSavingTechRules) {
+                  const sel = activeScn.hvac.savingTechs.find((t) => t.code === r.code && t.enabled && t.areaRatio > 0);
+                  if (sel && r.depGroup) activeDepSet.add(r.depGroup);
+                }
+                const depCount = activeDepSet.size;
+                return (
                 <div className="card">
                   <div className="card-header">
                     <h2 className="card-title">03 空調系統 EAC（{activeScn.name}）</h2>
                     <div style={{ display: 'flex', gap: 10, fontSize: 12.5, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <label>中央面積(m²): <input type="number" className="num" style={{ width: 88 }} value={activeScn.hvac.centralServedAreaM2} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, centralServedAreaM2: num(e.target.value) } }))} /></label>
-                      {project.rulesetId === 'eewh_2019_bc' ? (
+                      <span
+                        title="由冰水主機各列面積與 VRF 各列面積自動加總"
+                        style={{ padding: '4px 10px', borderRadius: 6, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)', fontWeight: 600 }}
+                      >
+                        總中央空調面積：{totalCentralArea.toFixed(1)} m²
+                        <span style={{ fontWeight: 400, color: 'var(--color-muted-foreground)', marginLeft: 6 }}>
+                          (冰水 {chillerAreaSum.toFixed(1)} + VRF {vrfAreaSum.toFixed(1)})
+                        </span>
+                      </span>
+                      {is2019 ? (
                         <>
                           <label title="2019 BC 選填倍率 (1+0.1×T×Rs)">2019 T: <input type="number" step="0.1" min={0} max={1} className="num" style={{ width: 58 }} value={activeScn.hvac.eewh2019TFactor ?? 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, eewh2019TFactor: num(e.target.value) } }))} /></label>
                           <label title="2019 BC 選填倍率 (1+0.1×T×Rs)">Rs: <input type="number" step="0.1" min={0} max={1} className="num" style={{ width: 58 }} value={activeScn.hvac.eewh2019RsFactor ?? 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, eewh2019RsFactor: num(e.target.value) } }))} /></label>
@@ -567,61 +613,136 @@ export default function App() {
                     </div>
                   </div>
                   <div className="subtabs">
-                    {([['chillers', `2.1 主機(${activeScn.hvac.chillers.length})`], ['fans', `2.2 風機(${activeScn.hvac.fans.length})`], ['pumps', `2.3 水泵(${activeScn.hvac.pumps.length})`], ['vrf', `VRF(${activeScn.hvac.vrfSystems.length})`], ['individual', `個別/箱型(${activeScn.hvac.individualUnits.length})`], ['techs', `表2-4.8(${activeScn.hvac.savingTechs.filter((t) => t.enabled).length})`], ['hsc', 'HSC 逐時負荷']] as [HvacTab, string][]).map(([k, l]) => (
+                    {([['chillers', `2.1 主機(${activeScn.hvac.chillers.length})`], ['fans', `2.2 風機(${activeScn.hvac.fans.length})`], ['pumps', `2.3 水泵(${activeScn.hvac.pumps.length})`], ['vrf', `VRF(${activeScn.hvac.vrfSystems.length})`], ['individual', `個別/箱型(${activeScn.hvac.individualUnits.length})`], ['techs', `${is2019 ? '表2-4.10' : '表2-4.8'}(${activeScn.hvac.savingTechs.filter((t) => t.enabled).length})`], ['hsc', 'HSC 逐時負荷']] as [HvacTab, string][]).map(([k, l]) => (
                       <button key={k} type="button" className={`subtab-btn ${hvacTab === k ? 'active' : ''}`} onClick={() => setHvacTab(k)}>{l}</button>
                     ))}
                   </div>
 
                   {hvacTab === 'chillers' && (
-                    <SchemaGrid<ChillerUnit>
-                      rows={activeScn.hvac.chillers} selectedId={drawer?.id} addLabel="新增主機" pasteHint="點列於右側編輯水塔/COPci，支援 Ctrl+V 貼上"
-                      columns={[
-                        { key: 'tag', label: '編號', type: 'text', width: 92 }, { key: 'brandModel', label: '廠牌型號', type: 'text' },
-                        { key: 'chillerType', label: '型式', type: 'select', width: 128, options: ['水冷離心', '水冷變頻螺旋', '水冷螺旋', '水冷渦卷', '氣冷螺旋'].map((v) => ({ value: v, label: v })) },
-                        { key: 'capacityUsrt', label: '冷凍噸RT', type: 'number', width: 86, step: '0.5', min: 0 }, { key: 'cop', label: 'COP', type: 'number', width: 76, step: '0.05', min: 0, cellTone: (r) => r.cop < 0.1 ? 'danger' : r.cop < 4.5 ? 'warn' : undefined },
-                        { key: 'htFactor', label: 'HTi', type: 'number', width: 72, step: '0.01', min: 0.1 }, { key: 'inputPowerKw', label: '功率kW', type: 'number', width: 88, step: '0.1', min: 0 },
-                        { key: 'units', label: '台數', type: 'number', width: 62, min: 1 },
-                      ]}
-                      onSelectRow={(r) => setDrawer({ kind: 'chiller', id: r.id })}
-                      onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: patchList(s.hvac.chillers, id, patch) } }))}
-                      onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, { id: uid('ch'), tag: `CH-${s.hvac.chillers.length + 1}`, brandModel: '', chillerType: '水冷變頻螺旋', capacityUsrt: 100, cop: 5.8, htFactor: 1, inputPowerKw: 60.6, towerPowerKw: 3.7, units: 1, servedSpaceIds: [], notes: '' }] } }))}
-                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: dupItem(s.hvac.chillers, id, 'ch') } }))}
-                      onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: s.hvac.chillers.filter((x) => x.id !== id) } }))}
-                      onPasteRows={(ls) => { setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, ...ls.map((c, i) => ({ id: uid('ch'), tag: c[0] || `CH-${i + 1}`, brandModel: c[1] || '', chillerType: c[2] || '水冷螺旋', capacityUsrt: num(c[3], 80), cop: num(c[4], 5.2), htFactor: 1, inputPowerKw: num(c[5]), towerPowerKw: 3.7, units: Math.max(1, parseInt(c[6] || '1', 10) || 1), servedSpaceIds: [], notes: '' }))] } })); notify(`已貼上 ${ls.length} 台主機。`); }}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {totalChillerUsrt > 0 && totalChillerUsrt <= 50 && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '8px 12px', borderRadius: 8, background: 'var(--status-warn-bg)', color: 'var(--status-warn-fg)', fontSize: 12.5 }}>
+                          <div>
+                            <strong>≤ 50 USRT 中央空調簡易公式（式 2-4.15）</strong>：目前主機總容量 {totalChillerUsrt.toFixed(1)} USRT ≤ 50 USRT，預設套用 <code>EAC = 1.0 - EE</code>（無須另填大於 50RT 送風／送水功率比）。
+                          </div>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                            <label>計算模式:
+                              <select style={{ marginLeft: 4 }} value={activeScn.hvac.smallCentralMode || 'auto'} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, smallCentralMode: e.target.value as HvacConfig['smallCentralMode'] } }))}>
+                                <option value="auto">自動（≤50RT 用式 2-4.15）</option>
+                                <option value="force_small">強制套用式 2-4.15</option>
+                                <option value="force_standard">改用 &gt;50RT 標準詳算法</option>
+                              </select>
+                            </label>
+                            <label>EE 值:
+                              <input type="number" step="0.01" min={0} max={0.6} placeholder="自動估算" className="num" style={{ width: 76, marginLeft: 4 }} value={activeScn.hvac.smallCentralEe || ''} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, smallCentralEe: num(e.target.value, 0) } }))} />
+                            </label>
+                          </div>
+                        </div>
+                      )}
+                      <SchemaGrid<ChillerUnit>
+                        rows={activeScn.hvac.chillers} selectedId={drawer?.id} addLabel="新增主機" pasteHint="點列於右側編輯水塔/COPci，各主機服務面積自動彙整至頂部總中央空調面積"
+                        columns={[
+                          { key: 'tag', label: '編號', type: 'text', width: 86 }, { key: 'brandModel', label: '廠牌型號', type: 'text' },
+                          { key: 'chillerType', label: '型式', type: 'select', width: 124, options: ['水冷離心', '水冷變頻螺旋', '水冷螺旋', '水冷渦卷', '氣冷螺旋'].map((v) => ({ value: v, label: v })) },
+                          { key: 'capacityUsrt', label: '冷凍噸RT', type: 'number', width: 82, step: '0.5', min: 0 }, { key: 'cop', label: 'COP', type: 'number', width: 72, step: '0.05', min: 0, cellTone: (r) => r.cop < 0.1 ? 'danger' : r.cop < 4.5 ? 'warn' : undefined },
+                          { key: 'htFactor', label: 'HTi', type: 'number', width: 66, step: '0.01', min: 0.1 }, { key: 'inputPowerKw', label: '功率kW', type: 'number', width: 80, step: '0.1', min: 0 },
+                          { key: 'units', label: '台數', type: 'number', width: 56, min: 1 },
+                          { key: 'servedAreaM2', label: '面積m²', type: 'number', width: 82, step: '1', min: 0 },
+                        ]}
+                        onSelectRow={(r) => setDrawer({ kind: 'chiller', id: r.id })}
+                        onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: patchList(s.hvac.chillers, id, patch) } }))}
+                        onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, { id: uid('ch'), tag: `CH-${s.hvac.chillers.length + 1}`, brandModel: '', chillerType: '水冷變頻螺旋', capacityUsrt: 100, cop: 5.8, htFactor: 1, inputPowerKw: 60.6, towerPowerKw: 3.7, units: 1, servedAreaM2: 0, servedSpaceIds: [], notes: '' }] } }))}
+                        onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: dupItem(s.hvac.chillers, id, 'ch') } }))}
+                        onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: s.hvac.chillers.filter((x) => x.id !== id) } }))}
+                        onPasteRows={(ls) => { setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, ...ls.map((c, i) => ({ id: uid('ch'), tag: c[0] || `CH-${i + 1}`, brandModel: c[1] || '', chillerType: c[2] || '水冷螺旋', capacityUsrt: num(c[3], 80), cop: num(c[4], 5.2), htFactor: 1, inputPowerKw: num(c[5]), towerPowerKw: 3.7, units: Math.max(1, parseInt(c[6] || '1', 10) || 1), servedAreaM2: num(c[7], 0), servedSpaceIds: [], notes: '' }))] } })); notify(`已貼上 ${ls.length} 台主機。`); }}
+                      />
+                    </div>
                   )}
                   {hvacTab === 'fans' && (
-                    <SchemaGrid<FanUnit>
-                      rows={activeScn.hvac.fans} addLabel="新增風機"
-                      columns={[
-                        { key: 'tag', label: '編號', type: 'text' },
-                        { key: 'systemType', label: '型式', type: 'select', options: ['AHU', 'FCU', 'PAU', 'ERV'].map((v) => ({ value: v, label: v })) },
-                        { key: 'mode', label: '模式', type: 'select', options: [{ value: 'detailed', label: '2.2 有詳細資料' }, { value: 'no_airside', label: '2.2.2 無空氣側' }] },
-                        { key: 'airflowCmm', label: '風量CMM', type: 'number', min: 0 }, { key: 'staticPressurePa', label: '靜壓Pa', type: 'number', min: 0 },
-                        { key: 'motorPowerKw', label: 'PFi(kW)', type: 'number', step: '0.1', min: 0 }, { key: 'baselinePowerKw', label: 'PFci(kW)', type: 'number', step: '0.1', placeholder: '自動' },
-                        { key: 'units', label: '台數', type: 'number', width: 65, min: 1 },
-                      ]}
-                      onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, id, patch) } }))}
-                      onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: [...s.hvac.fans, { id: uid('fan'), tag: `AHU-${s.hvac.fans.length + 1}`, systemType: 'AHU', mode: 'detailed', airflowCmm: 200, staticPressurePa: 400, motorPowerKw: 3.7, baselinePowerKw: 4.5, units: 1, notes: '' }] } }))}
-                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: dupItem(s.hvac.fans, id, 'fan') } }))}
-                      onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: s.hvac.fans.filter((x) => x.id !== id) } }))}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)', padding: '6px 10px', borderRadius: 6, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)' }}>
+                        <strong>法定基準鎖定（式 2-4.13b / 2-4.14）</strong>：PFci = PWi / FMe 由後台依送風機型式、風量與 <strong>{is2019 ? '2019 表 2-4.9' : '2023 表 2-4.7'} 壓降調整值 PD</strong> 自動計算，不可手動修改。
+                      </div>
+                      <SchemaGrid<FanUnit>
+                        rows={activeScn.hvac.fans} addLabel="新增風機"
+                        columns={[
+                          { key: 'tag', label: '編號', type: 'text', width: 84 },
+                          { key: 'fanSubType', label: '送風機型式(式2-4.14)', type: 'select', width: 170, options: [
+                            { value: 'ahu', label: '空調箱 AHU (0.0021+PD)' },
+                            { value: 'fcu_concealed', label: '隱藏式 FCU (0.000841)' },
+                            { value: 'fcu_exposed', label: '露明式 FCU (0.000663)' },
+                            { value: 'split_concealed', label: '隱藏分離室內機 (0.000448)' },
+                            { value: 'split_exposed', label: '露明分離室內機 (0.000194)' },
+                          ] },
+                          { key: 'airflowCmm', label: '風量CMM', type: 'number', min: 0, width: 84 },
+                          { key: 'motorPowerKw', label: 'PFi(kW)', type: 'number', step: '0.1', min: 0, width: 80 },
+                          { key: 'fmeEfficiency', label: 'FMe', type: 'number', step: '0.005', min: 0.5, max: 1, width: 70 },
+                          { key: 'units', label: '台數', type: 'number', width: 58, min: 1 },
+                          { key: 'pfciCalc', label: '標準PFci(kW)', type: 'computed', width: 100, render: (f) => <strong style={{ color: 'var(--color-primary)' }}>{computeFanPfci(f).toFixed(3)}</strong> },
+                        ]}
+                        onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, id, patch) } }))}
+                        onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: [...s.hvac.fans, { id: uid('fan'), tag: `AHU-${s.hvac.fans.length + 1}`, systemType: 'AHU', fanSubType: 'ahu', mode: 'detailed', airflowCmm: 200, staticPressurePa: 400, motorPowerKw: 3.7, fmeEfficiency: 0.865, pdItems: ['PD_RET', 'PD_MERV9'], pdCustomPa: 0, units: 1, notes: '' }] } }))}
+                        onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: dupItem(s.hvac.fans, id, 'fan') } }))}
+                        onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: s.hvac.fans.filter((x) => x.id !== id) } }))}
+                      />
+                      {activeScn.hvac.fans.some((f) => (!f.fanSubType || f.fanSubType === 'ahu') && f.systemType !== 'FCU') && (
+                        <div style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: 10, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--color-primary)' }}>
+                            空調箱壓降調整值 PD 設定（依 {is2019 ? '2019 版表 2-4.9' : '2023 版表 2-4.7'} 自動連動）
+                          </div>
+                          {activeScn.hvac.fans.filter((f) => (!f.fanSubType || f.fanSubType === 'ahu') && f.systemType !== 'FCU').map((f) => {
+                            const selected = new Set(f.pdItems || []);
+                            const pdSum = (f.pdItems || []).reduce((s, c) => s + (pdPaMap[c] || 0), 0) + (f.pdCustomPa || 0);
+                            return (
+                              <div key={f.id} style={{ fontSize: 12, padding: '6px 8px', borderRadius: 6, background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                                  <strong>{f.tag}（合計 PD = {pdSum.toFixed(0)} Pa）</strong>
+                                  <label>其他自訂壓降(Pa): <input type="number" min={0} step="5" className="num" style={{ width: 68 }} value={f.pdCustomPa || 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { pdCustomPa: num(e.target.value, 0) }) } }))} /></label>
+                                </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
+                                  {activePdTable.map((item) => (
+                                    <label key={item.code} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={selected.has(item.code)}
+                                        onChange={(e) => {
+                                          const next = e.target.checked ? [...selected, item.code] : [...selected].filter((x) => x !== item.code);
+                                          setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { pdItems: next }) } }));
+                                        }}
+                                      />
+                                      {item.label} ({item.pdPa} Pa)
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {hvacTab === 'pumps' && (
-                    <SchemaGrid<PumpUnit>
-                      rows={activeScn.hvac.pumps} addLabel="新增水泵"
-                      columns={[
-                        { key: 'tag', label: '編號', type: 'text' },
-                        { key: 'pumpRole', label: '用途', type: 'select', options: [{ value: 'chilled', label: '冰水泵' }, { value: 'condenser', label: '冷卻水泵' }, { value: 'secondary', label: '二次泵' }] },
-                        { key: 'flowLpm', label: '流量LPM', type: 'number', min: 0 }, { key: 'headM', label: '揚程m', type: 'number', min: 0 },
-                        { key: 'motorPowerKw', label: 'PPi(kW)', type: 'number', step: '0.1', min: 0 }, { key: 'baselinePowerKw', label: 'PPci(kW)', type: 'number', step: '0.1', placeholder: '自動' },
-                        { key: 'units', label: '台數', type: 'number', width: 65, min: 1 },
-                      ]}
-                      onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: patchList(s.hvac.pumps, id, patch) } }))}
-                      onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: [...s.hvac.pumps, { id: uid('pmp'), tag: `CHP-${s.hvac.pumps.length + 1}`, pumpRole: 'chilled', flowLpm: 600, headM: 22, motorPowerKw: 5.5, baselinePowerKw: 6.2, units: 1, notes: '' }] } }))}
-                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: dupItem(s.hvac.pumps, id, 'pmp') } }))}
-                      onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: s.hvac.pumps.filter((x) => x.id !== id) } }))}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)', padding: '6px 10px', borderRadius: 6, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)' }}>
+                        <strong>法定基準鎖定（式 2-4.13a）</strong>：PPci = 0.698 × SWci + 0.372 × SWhi（SWci = 0.0379 L/s/kW、SWhi = 0.0427 L/s/kW），由後台依製冷能力自動計算不可手動修改。
+                      </div>
+                      <SchemaGrid<PumpUnit>
+                        rows={activeScn.hvac.pumps} addLabel="新增水泵"
+                        columns={[
+                          { key: 'tag', label: '編號', type: 'text', width: 84 },
+                          { key: 'pumpRole', label: '用途', type: 'select', width: 105, options: [{ value: 'chilled', label: '冰水泵' }, { value: 'condenser', label: '冷卻水泵' }, { value: 'secondary', label: '二次泵' }] },
+                          { key: 'servedCapacityUsrt', label: '對應噸位RT(選填)', type: 'number', min: 0, placeholder: '自動帶總RT', width: 118 },
+                          { key: 'flowLpm', label: '流量LPM', type: 'number', min: 0, width: 84 }, { key: 'headM', label: '揚程m', type: 'number', min: 0, width: 72 },
+                          { key: 'motorPowerKw', label: 'PPi(kW)', type: 'number', step: '0.1', min: 0, width: 80 },
+                          { key: 'units', label: '台數', type: 'number', width: 58, min: 1 },
+                          { key: 'ppciCalc', label: '標準PPci(kW)', type: 'computed', width: 100, render: (p) => <strong style={{ color: 'var(--color-primary)' }}>{computePumpPpci(p).toFixed(2)}</strong> },
+                        ]}
+                        onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: patchList(s.hvac.pumps, id, patch) } }))}
+                        onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: [...s.hvac.pumps, { id: uid('pmp'), tag: `CHP-${s.hvac.pumps.length + 1}`, pumpRole: 'chilled', flowLpm: 600, headM: 22, motorPowerKw: 5.5, units: 1, notes: '' }] } }))}
+                        onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: dupItem(s.hvac.pumps, id, 'pmp') } }))}
+                        onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: s.hvac.pumps.filter((x) => x.id !== id) } }))}
+                      />
+                    </div>
                   )}
                   {hvacTab === 'vrf' && (
                     <SchemaGrid<VrfSystem>
@@ -660,24 +781,57 @@ export default function App() {
                   )}
                   {hvacTab === 'techs' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 12, padding: '6px 10px', borderRadius: 6, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)' }}>
+                        <span>目前法規連動：<strong>{is2019 ? 'EEWH 2019 版（表 2-4.10）' : 'EEWH 2023 / BERS 2024 版（表 2-4.8）'}</strong>，氣候分區：<strong>{['北部', '中部', '南部'][climateIdx]}</strong>（依專案縣市 {project.meta.city}）</span>
+                        {depCount >= 2 && (
+                          <span style={{ color: 'var(--status-warn-fg)', fontWeight: 700 }}>
+                            ※ 已觸發 *1 相依折扣：同時採用 {depCount} 項（α3～α5），後台自動以 {depCount >= 3 ? '80%' : '90%'} 計！
+                          </span>
+                        )}
+                      </div>
                       <div className="table-wrap">
                         <table className="data-grid">
-                          <thead><tr><th style={{ width: 52 }}>採用</th><th style={{ width: 60 }}>代碼</th><th>表 2-4.8 空調節能技術</th><th className="num" style={{ width: 78 }}>α</th><th className="num" style={{ width: 96 }}>面積比 r</th><th>佐證提醒</th></tr></thead>
+                          <thead><tr><th style={{ width: 46 }}>採用</th><th style={{ width: 54 }}>代號</th><th>{is2019 ? '表 2-4.10 空調節能技術（2019年版）' : '表 2-4.8 空調節能技術（2023年版）'}</th><th style={{ width: 82 }}>次系統</th><th className="num" style={{ width: 66 }}>α 值</th><th className="num" style={{ width: 88 }}>採用率 γ</th><th>採用率定義與佐證提醒</th></tr></thead>
                           <tbody>
-                            {rulesets.savingTechs.map((rule) => {
+                            {activeSavingTechRules.map((rule) => {
                               const ex = activeScn.hvac.savingTechs.find((t) => t.code === rule.code);
                               const en = Boolean(ex?.enabled), ratio = ex?.areaRatio ?? 1;
+                              const sysKind = ex?.systemKind || (rule.alphaAhu != null ? 'ahu' : (rule.alphaFcu != null ? 'fcu' : 'vrf'));
+                              const baseAlpha = rule.isClimateA5 && rule.climateAlphas
+                                ? rule.climateAlphas[climateIdx]
+                                : (sysKind === 'fcu' && rule.alphaFcu != null ? rule.alphaFcu : sysKind === 'vrf' && rule.alphaVrf != null ? rule.alphaVrf : rule.alphaAhu ?? rule.alpha);
+                              const dispAlpha = (rule.isBems && ex?.bemsHeatSourceOnly) ? baseAlpha * 0.6 : baseAlpha;
                               const upsertTech = (patch: Partial<SavingTechSelection>) => setScn((s) => {
-                                const prev = s.hvac.savingTechs.find((t) => t.code === rule.code) || { code: rule.code, enabled: false, areaRatio: 1, controlSpecNote: '', evidenceImages: [] };
+                                const prev = s.hvac.savingTechs.find((t) => t.code === rule.code) || { code: rule.code, enabled: false, areaRatio: 1, systemKind: sysKind, bemsHeatSourceOnly: false, controlSpecNote: '', evidenceImages: [] };
                                 return { ...s, hvac: { ...s.hvac, savingTechs: [...s.hvac.savingTechs.filter((t) => t.code !== rule.code), { ...prev, ...patch }] } };
                               });
                               return (
                                 <tr key={rule.code}>
                                   <td style={{ textAlign: 'center' }}><input type="checkbox" checked={en} onChange={(e) => upsertTech({ enabled: e.target.checked, areaRatio: ratio })} /></td>
-                                  <td className="mono">{rule.code}</td><td style={{ fontWeight: en ? 600 : 400 }}>{rule.label}</td>
-                                  <td className="num">{rule.alpha.toFixed(2)}</td>
+                                  <td className="mono">{rule.alphaCode || rule.code}</td>
+                                  <td style={{ fontWeight: en ? 600 : 400 }}>
+                                    {rule.label}
+                                    {rule.isBems && en && (
+                                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 8, fontSize: 11.5, color: 'var(--status-warn-fg)', cursor: 'pointer' }}>
+                                        <input type="checkbox" checked={Boolean(ex?.bemsHeatSourceOnly)} onChange={(e) => upsertTech({ bemsHeatSourceOnly: e.target.checked })} />
+                                        僅控熱源(×60%)
+                                      </label>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <select disabled={!en} value={sysKind} style={{ fontSize: 11.5, padding: '2px 4px' }} onChange={(e) => upsertTech({ systemKind: e.target.value as 'ahu' | 'fcu' | 'vrf' })}>
+                                      {rule.alphaAhu != null && <option value="ahu">AHU</option>}
+                                      {rule.alphaFcu != null && <option value="fcu">FCU</option>}
+                                      {rule.alphaVrf != null && <option value="vrf">VRF</option>}
+                                    </select>
+                                  </td>
+                                  <td className="num">
+                                    {rule.code === 'A12_CUSTOM' ? (
+                                      <input type="number" step="0.01" min={0} max={0.3} disabled={!en} className="num" style={{ width: 58 }} value={ex?.customAlpha ?? 0} onChange={(e) => upsertTech({ customAlpha: num(e.target.value, 0) })} />
+                                    ) : dispAlpha.toFixed(3).replace(/0$/, '')}
+                                  </td>
                                   <td className="num"><input type="number" step="0.05" min={0} max={1} className="num" disabled={!en} value={ratio} onChange={(e) => upsertTech({ enabled: en, areaRatio: Math.min(1, Math.max(0, num(e.target.value))) })} /></td>
-                                  <td style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>{rule.evidenceHint}</td>
+                                  <td style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)', lineHeight: 1.4 }}>{rule.evidenceHint}</td>
                                 </tr>
                               );
                             })}
@@ -690,7 +844,7 @@ export default function App() {
                           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary)' }}>
                             空調節能技術優惠計算申請表 — 系統簡圖／照片上傳與控制規範說明（匯出 Word 時自動嵌圖成 3 欄申請表）
                           </div>
-                          {rulesets.savingTechs.map((rule) => {
+                          {activeSavingTechRules.map((rule) => {
                             const sel = activeScn.hvac.savingTechs.find((t) => t.code === rule.code && t.enabled);
                             if (!sel) return null;
                             const imgs = sel.evidenceImages || [];
@@ -712,7 +866,7 @@ export default function App() {
                             return (
                               <div key={rule.code} style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: 12, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                  <strong style={{ fontSize: 13 }}>{rule.code} {rule.label}（α={rule.alpha.toFixed(2)} × r={sel.areaRatio.toFixed(2)} = {(rule.alpha * sel.areaRatio).toFixed(3)}）</strong>
+                                  <strong style={{ fontSize: 13 }}>{rule.alphaCode || rule.code} {rule.label}（γ={sel.areaRatio.toFixed(2)}）</strong>
                                   <div style={{ display: 'flex', gap: 6 }}>
                                     <button
                                       type="button"
@@ -824,7 +978,8 @@ export default function App() {
                     );
                   })()}
                 </div>
-              )}
+                );
+              })()}
 
               {section === 'lighting' && (
                 <div className="card">

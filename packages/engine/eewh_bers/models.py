@@ -80,6 +80,7 @@ class ChillerUnit(BaseModel):
     inputPowerKw: float = Field(default=0.0, ge=0.0)
     towerPowerKw: float = Field(default=0.0, ge=0.0)
     units: int = Field(default=1, ge=1)
+    servedAreaM2: float = Field(default=0.0, ge=0.0)
     servedSpaceIds: list[str] = Field(default_factory=list)
     notes: str = ""
 
@@ -88,11 +89,15 @@ class FanUnit(BaseModel):
     id: str = Field(default_factory=lambda: _uid("fan"))
     tag: str = "AHU-1"
     systemType: Literal["AHU", "FCU", "PAU", "ERV"] = "AHU"
+    fanSubType: Literal["ahu", "fcu_concealed", "fcu_exposed", "split_concealed", "split_exposed"] = "ahu"
     mode: Literal["detailed", "no_airside"] = "detailed"
     airflowCmm: float = Field(default=0.0, ge=0.0)
     staticPressurePa: float = Field(default=0.0, ge=0.0)
     motorPowerKw: float = Field(default=0.0, ge=0.0)
-    baselinePowerKw: float | None = None
+    fmeEfficiency: float = Field(default=0.865, gt=0.0, le=1.0)
+    pdItems: list[str] = Field(default_factory=list)
+    pdCustomPa: float = Field(default=0.0, ge=0.0)
+    baselinePowerKw: float | None = None  # Deprecated: PFci is strictly computed by backend per eq. (2-4.13b)/(2-4.14)
     units: int = Field(default=1, ge=1)
     notes: str = ""
 
@@ -101,10 +106,11 @@ class PumpUnit(BaseModel):
     id: str = Field(default_factory=lambda: _uid("pmp"))
     tag: str = "CHP-1"
     pumpRole: Literal["chilled", "condenser", "secondary"] = "chilled"
+    servedCapacityUsrt: float | None = Field(default=None, ge=0.0)
     flowLpm: float = Field(default=0.0, ge=0.0)
     headM: float = Field(default=0.0, ge=0.0)
     motorPowerKw: float = Field(default=0.0, ge=0.0)
-    baselinePowerKw: float | None = None
+    baselinePowerKw: float | None = None  # Deprecated: PPci is strictly computed by backend per eq. (2-4.13a)
     units: int = Field(default=1, ge=1)
     notes: str = ""
 
@@ -156,6 +162,8 @@ class SavingTechSelection(BaseModel):
     code: str
     enabled: bool = False
     areaRatio: float = Field(default=1.0, ge=0.0, le=1.0)
+    systemKind: Literal["ahu", "fcu", "vrf"] = "ahu"
+    bemsHeatSourceOnly: bool = False
     customAlpha: float | None = None
     controlSpecNote: str = ""
     evidenceImages: list[EvidenceImage] = Field(default_factory=list)
@@ -204,6 +212,8 @@ class HvacConfig(BaseModel):
     inacFactor: float = Field(default=1.0, ge=1.0, le=1.2)
     eewh2019TFactor: float = Field(default=0.0, ge=0.0, le=1.0)
     eewh2019RsFactor: float = Field(default=0.0, ge=0.0, le=1.0)
+    smallCentralMode: Literal["auto", "force_small", "force_standard"] = "auto"
+    smallCentralEe: float = Field(default=0.0, ge=0.0, le=0.60)
     chillers: list[ChillerUnit] = Field(default_factory=list)
     fans: list[FanUnit] = Field(default_factory=list)
     pumps: list[PumpUnit] = Field(default_factory=list)

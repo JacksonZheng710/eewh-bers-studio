@@ -26,16 +26,23 @@ export interface SpaceItem {
 export interface ChillerUnit {
   id: string; tag: string; brandModel: string; chillerType: string;
   capacityUsrt: number; cop: number; copciOverride?: number | null; htFactor: number;
-  inputPowerKw: number; towerPowerKw: number; units: number; servedSpaceIds: string[]; notes: string;
+  inputPowerKw: number; towerPowerKw: number; units: number; servedAreaM2?: number; servedSpaceIds: string[]; notes: string;
 }
 
+export type FanSubType = 'ahu' | 'fcu_concealed' | 'fcu_exposed' | 'split_concealed' | 'split_exposed';
+
 export interface FanUnit {
-  id: string; tag: string; systemType: 'AHU' | 'FCU' | 'PAU' | 'ERV'; mode: 'detailed' | 'no_airside';
-  airflowCmm: number; staticPressurePa: number; motorPowerKw: number; baselinePowerKw?: number | null; units: number; notes: string;
+  id: string; tag: string; systemType: 'AHU' | 'FCU' | 'PAU' | 'ERV';
+  fanSubType?: FanSubType;
+  mode: 'detailed' | 'no_airside';
+  airflowCmm: number; staticPressurePa: number; motorPowerKw: number;
+  fmeEfficiency?: number; pdItems?: string[]; pdCustomPa?: number;
+  baselinePowerKw?: number | null; units: number; notes: string;
 }
 
 export interface PumpUnit {
   id: string; tag: string; pumpRole: 'chilled' | 'condenser' | 'secondary';
+  servedCapacityUsrt?: number | null;
   flowLpm: number; headM: number; motorPowerKw: number; baselinePowerKw?: number | null; units: number; notes: string;
 }
 
@@ -64,6 +71,8 @@ export interface SavingTechSelection {
   code: string;
   enabled: boolean;
   areaRatio: number;
+  systemKind?: 'ahu' | 'fcu' | 'vrf';
+  bemsHeatSourceOnly?: boolean;
   customAlpha?: number | null;
   controlSpecNote?: string;
   evidenceImages?: EvidenceImage[];
@@ -85,7 +94,10 @@ export interface HourlyLoadConfig {
 }
 
 export interface HvacConfig {
-  centralServedAreaM2: number; inacFactor: number; eewh2019TFactor?: number; eewh2019RsFactor?: number; chillers: ChillerUnit[]; fans: FanUnit[];
+  centralServedAreaM2: number; inacFactor: number; eewh2019TFactor?: number; eewh2019RsFactor?: number;
+  smallCentralMode?: 'auto' | 'force_small' | 'force_standard';
+  smallCentralEe?: number;
+  chillers: ChillerUnit[]; fans: FanUnit[];
   pumps: PumpUnit[]; vrfSystems: VrfSystem[]; individualUnits: IndividualAcUnit[]; savingTechs: SavingTechSelection[];
   hourlyLoad?: HourlyLoadConfig;
 }
@@ -149,10 +161,36 @@ export interface ScenarioComparison {
   energySavingPct?: number; annualKwhSaved?: number; annualCo2SavedKg?: number;
 }
 
+export interface SavingTechRuleDef {
+  code: string;
+  alphaCode?: string;
+  label: string;
+  alpha: number;
+  alphaAhu?: number | null;
+  alphaFcu?: number | null;
+  alphaVrf?: number | null;
+  evidenceHint: string;
+  ratioDefinition?: string;
+  depGroup?: string | null;
+  isBems?: boolean;
+  isClimateA5?: boolean;
+  climateAlphas?: [number, number, number] | null;
+}
+
+export interface PdAdjustmentDef {
+  code: string;
+  label: string;
+  pdPa: number;
+  note: string;
+}
+
 export interface RulesetPayload {
   rulesets: { id: RulesetId; label: string; reference: string }[];
   zones: { code: string; label: string; aeui: number; leui: number; eeui: number; lpdBase: number; exempt: boolean }[];
-  savingTechs: { code: string; label: string; alpha: number; evidenceHint: string }[];
+  savingTechs: SavingTechRuleDef[];
+  savingTechsByVersion?: Record<'2023' | '2019', SavingTechRuleDef[]>;
+  pdTablesByVersion?: Record<'2023' | '2019', PdAdjustmentDef[]>;
+  fanSubTypes?: { code: FanSubType; label: string; coeff: number; defaultFme: number; supportsPd: boolean; formula: string }[];
   ratingTiers: { grade: string; label: string; min_score: number }[];
   cities: { name: string; ur: number }[];
   eewhCategories?: { code: EewhCategory; label: string; coeff: number; baseline: number; max_score: number; formula: string }[];

@@ -20,9 +20,26 @@ class ZoneBenchmark:
 @dataclass(frozen=True)
 class SavingTechRule:
     code: str
+    alphaCode: str
     label: str
     alpha: float
     evidence_hint: str
+    alpha_ahu: float | None = None
+    alpha_fcu: float | None = None
+    alpha_vrf: float | None = None
+    ratio_definition: str = ""
+    dep_group: str | None = None  # "a3", "a4", "a5" for *1 90%/80% dependency
+    is_bems: bool = False
+    is_climate_a5: bool = False
+    climate_alphas: tuple[float, float, float] | None = None  # (north, central, south)
+
+
+@dataclass(frozen=True)
+class PdAdjustmentItem:
+    code: str
+    label: str
+    pd_pa: float
+    note: str = ""
 
 
 RULESET_VERSIONS: dict[str, dict[str, Any]] = {
@@ -63,16 +80,132 @@ ZONE_BENCHMARKS: dict[str, ZoneBenchmark] = {
     ]
 }
 
-SAVING_TECH_RULES: list[SavingTechRule] = [
-    SavingTechRule("T01", "冰水主機變頻控制（VSD / 變頻螺旋／離心）", 0.06, "附主機型錄與變頻規格書"),
-    SavingTechRule("T02", "冰水泵變頻一次／二次泵變流量控制（VWV）", 0.04, "附水泵變頻器規格與控制圖說"),
-    SavingTechRule("T03", "冷卻水泵／冷卻水塔風機變頻與外氣濕球追蹤", 0.03, "附冷卻水塔與水泵控制圖說"),
-    SavingTechRule("T04", "空調箱變風量控制（VAV）或變頻送風", 0.04, "附 AHU 變頻與風門控制圖說"),
-    SavingTechRule("T05", "全熱交換器（ERV）外氣預冷回收", 0.03, "附全熱交換器型錄與效率表"),
-    SavingTechRule("T06", "CO2 濃度外氣需求控制（DCV）", 0.03, "附 CO2 感測器配置圖與監控邏輯"),
-    SavingTechRule("T07", "高效率冰水主機台數最佳化群控（BEMS）", 0.04, "附群控系統架構與節能邏輯說明"),
-    SavingTechRule("T08", "儲冰／熱回收（空調廢熱回收供熱水）", 0.05, "附熱回收熱交換器與管路系統圖"),
+# Official PD pressure drop adjustment tables:
+# 2023 Edition Table 2-4.7 vs 2019 Edition Table 2-4.9
+PD_ADJUSTMENT_2023: list[PdAdjustmentItem] = [
+    PdAdjustmentItem("PD_RET", "風管式回風或排風", 125.0, "2023 表 2-4.7"),
+    PdAdjustmentItem("PD_MERV9", "初級濾網（MERV 9~12）", 125.0, "2023 表 2-4.7"),
+    PdAdjustmentItem("PD_MERV13", "中效濾網（MERV 13~15）", 225.0, "2023 表 2-4.7（125~225 Pa）"),
+    PdAdjustmentItem("PD_MERV16", "高效率濾網（MERV 16 以上）", 300.0, "2023 表 2-4.7（2 倍初始潔淨壓降）"),
+    PdAdjustmentItem("PD_HEAT1", "第一道熱水／加熱盤管", 80.0, "2023 表 2-4.7"),
+    PdAdjustmentItem("PD_COOL2", "第二道冰水／冷卻盤管", 100.0, "2023 表 2-4.7"),
+    PdAdjustmentItem("PD_REHEAT", "第二道再熱盤管", 80.0, "2023 表 2-4.7"),
+    PdAdjustmentItem("PD_ERV", "全熱交換器／熱回收裝置", 250.0, "2023 表 2-4.7（設計條件實際壓降）"),
+    PdAdjustmentItem("PD_EVAP", "串聯蒸發式加濕器／冷卻器", 125.0, "2023 表 2-4.7"),
+    PdAdjustmentItem("PD_SOUND", "消音箱（Sound Attenuation）", 35.0, "2023 表 2-4.7"),
 ]
+
+PD_ADJUSTMENT_2019: list[PdAdjustmentItem] = [
+    PdAdjustmentItem("PD_RET", "風管式回風或排風", 125.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_MERV9", "初級濾網（MERV 9~12）", 125.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_MERV13", "中效濾網（MERV 13~15）", 225.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_MERV16", "高效率濾網（MERV 16 以上）", 300.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_HEAT1", "第一道熱水盤管", 80.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_COOL2", "第二道冰水盤管", 100.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_REHEAT", "第二道再熱盤管", 80.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_ERV", "熱回收裝置", 250.0, "2019 表 2-4.9"),
+    PdAdjustmentItem("PD_SOUND", "消音箱", 35.0, "2019 表 2-4.9"),
+]
+
+FAN_SUBTYPE_COEFFS: dict[str, dict[str, Any]] = {
+    "ahu": {"code": "ahu", "label": "空調箱系統 (AHU/PAU/MAU)", "coeff": 0.0021, "defaultFme": 0.865, "supportsPd": True, "formula": "PWi = SAi × 0.0021 + Σ(PDi × Fdi / 650000)"},
+    "fcu_concealed": {"code": "fcu_concealed", "label": "隱藏式小型送風機 (FCU)", "coeff": 0.000841, "defaultFme": 1.0, "supportsPd": False, "formula": "PWi = SAi × 0.000841"},
+    "fcu_exposed": {"code": "fcu_exposed", "label": "露明式小型送風機 (FCU)", "coeff": 0.000663, "defaultFme": 1.0, "supportsPd": False, "formula": "PWi = SAi × 0.000663"},
+    "split_concealed": {"code": "split_concealed", "label": "隱藏式分離式室內機", "coeff": 0.000448, "defaultFme": 1.0, "supportsPd": False, "formula": "PWi = SAi × 0.000448"},
+    "split_exposed": {"code": "split_exposed", "label": "露明式分離式室內機", "coeff": 0.000194, "defaultFme": 1.0, "supportsPd": False, "formula": "PWi = SAi × 0.000194"},
+}
+
+BEMS_C_DEF = "C級BEMS：1.監視、警報、運轉控制、計量(所有空調熱源設備每台電力) 2.設備啟停時程管理 3.空調系統運轉資料紀錄及存檔。"
+BEMS_B_DEF = "B級BEMS：具C級功能外，再具1.空調所有設備用電量/能源使用/運轉效率/維護紀錄監視 2.計算製冷量及耗電機制 3.報表(月/季/年報)與圖形比較(kW/RT)。※須做 Cx 報告確認方得計分。"
+BEMS_A_DEF = "A級BEMS：具B級功能外，再具最佳化運轉控制(針對內外環境調整狀態以降低尖峰負載與節能)，須含空調所有設備電力與空氣側kW/RT。※須做 Cx 報告確認方得計分。"
+GAMMA_126_DEF = "*7 採用率 γ1、γ2、γ6：以該節能技術供應噸位除以總噸位，或以該技術設備耗電除以總此項設備之總耗電計算。"
+GAMMA_345_DEF = "*1 採用率 γ3、γ4、γ5(AHU附回風機及排氣控制功能除外)：依系統之外氣佔空調所有總外氣風量之比計算；α3～α5 任兩項同時採用以 90% 計、三項同時採用以 80% 計。"
+
+# EEWH 2023 Edition Table 2-4.8 (official master eewh_2023_v313_master.xlsx)
+SAVING_TECH_RULES_2023: list[SavingTechRule] = [
+    SavingTechRule("A1", "α1", "空氣側變風量系統（AHU 變風量／FCU、VRF 自動變風量）", 0.10, f"附變頻/VAV控制圖說。{GAMMA_126_DEF}", alpha_ahu=0.10, alpha_fcu=0.04, alpha_vrf=0.05, ratio_definition=GAMMA_126_DEF),
+    SavingTechRule("A2_1", "α2", "冰水 VWV：一次定頻／二次變頻冰水系統（含二次以上）", 0.03, f"附二次泵變頻與壓差控制圖說。{GAMMA_126_DEF}", alpha_ahu=0.03, alpha_fcu=0.03, alpha_vrf=None, ratio_definition=GAMMA_126_DEF),
+    SavingTechRule("A2_2", "α2", "冰水 VWV：一次變頻／二次變頻冰水系統（含二次以上）", 0.04, f"附一/二次泵變頻控制圖說。{GAMMA_126_DEF}", alpha_ahu=0.04, alpha_fcu=0.04, alpha_vrf=None, ratio_definition=GAMMA_126_DEF),
+    SavingTechRule("A2_3", "α2", "冰水 VWV：一次變頻冰水系統", 0.05, f"附一次泵變頻與最小流量旁通控制圖說。{GAMMA_126_DEF}", alpha_ahu=0.05, alpha_fcu=0.05, alpha_vrf=None, ratio_definition=GAMMA_126_DEF),
+    SavingTechRule("A3_NO_BYPASS", "α3", "全熱交換器系統（無外氣旁通自動控制）*1", 0.03, f"應具外氣及室內焓質感測控制，排氣孔應在空調區。{GAMMA_345_DEF}", alpha_ahu=0.03, alpha_fcu=0.05, alpha_vrf=0.05, ratio_definition=GAMMA_345_DEF, dep_group="a3"),
+    SavingTechRule("A3_BYPASS", "α3", "全熱交換器系統（有外氣旁通自動控制）*1", 0.04, f"應具外氣及室內焓質感測控制與旁通風門。{GAMMA_345_DEF}", alpha_ahu=0.04, alpha_fcu=0.06, alpha_vrf=0.06, ratio_definition=GAMMA_345_DEF, dep_group="a3"),
+    SavingTechRule("A4", "α4", "CO2 濃度控制外氣系統 *1", 0.03, f"CO2 感測器應置於人數密集或排氣處以控制外氣。{GAMMA_345_DEF}", alpha_ahu=0.03, alpha_fcu=0.04, alpha_vrf=0.05, ratio_definition=GAMMA_345_DEF, dep_group="a4"),
+    SavingTechRule("A5_DAY_FCU", "α5", "外氣冷房系統（日間：FCU/PAH/VRF 外氣處理器）*1", 0.03, f"需設焓值感測控制（北0.03/中0.02/南0.01）。{GAMMA_345_DEF}", alpha_ahu=None, alpha_fcu=0.03, alpha_vrf=0.03, ratio_definition=GAMMA_345_DEF, dep_group="a5", is_climate_a5=True, climate_alphas=(0.03, 0.02, 0.01)),
+    SavingTechRule("A5_DAY_AHU", "α5", "外氣冷房系統（日間：AHU 附回風機及排氣控制，不計入相依折減）", 0.04, "需設焓值感測控制（北0.04/中0.03/南0.02）；AHU 附回風機及排氣控制功能除外不計入 α3~α5 相依折減。", alpha_ahu=0.04, alpha_fcu=None, alpha_vrf=None, ratio_definition="AHU 附回風機及排氣控制功能除外，不適用 α3~α5 相依折減。", dep_group=None, is_climate_a5=True, climate_alphas=(0.04, 0.03, 0.02)),
+    SavingTechRule("A5_24H_FCU", "α5", "外氣冷房系統（24Hr：FCU/PAH/VRF 外氣處理器）*1", 0.04, f"需設焓值感測控制（北0.04/中0.03/南0.02）。{GAMMA_345_DEF}", alpha_ahu=None, alpha_fcu=0.04, alpha_vrf=0.04, ratio_definition=GAMMA_345_DEF, dep_group="a5", is_climate_a5=True, climate_alphas=(0.04, 0.03, 0.02)),
+    SavingTechRule("A5_24H_AHU", "α5", "外氣冷房系統（24Hr：AHU 附回風機及排氣控制，不計入相依折減）", 0.05, "需設焓值感測控制（北0.05/中0.04/南0.03）；AHU 附回風機及排氣控制功能除外不計入 α3~α5 相依折減。", alpha_ahu=0.05, alpha_fcu=None, alpha_vrf=None, ratio_definition="AHU 附回風機及排氣控制功能除外，不適用 α3~α5 相依折減。", dep_group=None, is_climate_a5=True, climate_alphas=(0.05, 0.04, 0.03)),
+    SavingTechRule("A6", "α6", "冷卻水 VWV 系統（一次變頻冷卻水系統）", 0.01, f"附冷卻水泵變頻器規格與控制圖說。{GAMMA_126_DEF}", alpha_ahu=0.01, alpha_fcu=0.01, alpha_vrf=0.01, ratio_definition=GAMMA_126_DEF),
+    SavingTechRule("A7_1", "α7", "冷卻散熱系統：出水溫度控制", 0.02, "附冷卻水塔風機出水溫度控制圖說。", alpha_ahu=0.02, alpha_fcu=0.02, alpha_vrf=0.02),
+    SavingTechRule("A7_2", "α7", "冷卻散熱系統：濕球溫度及水溫變頻控制", 0.03, "附外氣濕球溫度感測與水塔風機變頻控制圖說。", alpha_ahu=0.03, alpha_fcu=0.03, alpha_vrf=0.03),
+    SavingTechRule("A7_3", "α7", "冷卻散熱系統：最佳趨近溫度變頻控制", 0.04, "附最佳趨近溫度追蹤與水塔變頻控制說明。", alpha_ahu=0.04, alpha_fcu=0.04, alpha_vrf=0.04),
+    SavingTechRule("A8_C", "α8", "BEMS 能源管理系統：C 級 BEMS *4", 0.03, f"{BEMS_C_DEF} 若只控制熱源系統僅以 60% 計。", alpha_ahu=0.03, alpha_fcu=0.03, alpha_vrf=0.03, is_bems=True),
+    SavingTechRule("A8_B", "α8", "BEMS 能源管理系統：B 級 BEMS *4", 0.06, f"{BEMS_B_DEF} 若只控制熱源系統僅以 60% 計。", alpha_ahu=0.06, alpha_fcu=0.06, alpha_vrf=0.06, is_bems=True),
+    SavingTechRule("A8_A", "α8", "BEMS 能源管理系統：A 級 BEMS *4", 0.10, f"{BEMS_A_DEF} 若只控制熱源系統僅以 60% 計。", alpha_ahu=0.10, alpha_fcu=0.10, alpha_vrf=0.10, is_bems=True),
+    SavingTechRule("A9_TAB", "α9", "空調系統測試調整平衡（TAB）*5", 0.04, "附合格 TAB 測試調整平衡報告書。", alpha_ahu=0.04, alpha_fcu=0.04, alpha_vrf=0.04),
+    SavingTechRule("A10_CX", "α10", "空調系統效能驗證（Cx）*5", 0.06, "附空調系統功能驗證（Cx）報告書。", alpha_ahu=0.06, alpha_fcu=0.06, alpha_vrf=0.06),
+    SavingTechRule("A11_ICE", "α11", "空調儲冰系統優惠係數（0.4 × 融冰使用率）", 0.40, "採用率欄請填「融冰使用率（0~1）」，附儲冰系統容量計算與運轉策略。", alpha_ahu=0.40, alpha_fcu=0.40, alpha_vrf=0.40, ratio_definition="請填入融冰使用率（0~1），係數為 0.4 × 融冰使用率。"),
+    SavingTechRule("A12_CUSTOM", "α12", "自薦空調節能技術（須經審查委員會認可）", 0.00, "請於自訂 α 欄位填入經審查認可之優惠係數並附節能模擬報告。", alpha_ahu=0.00, alpha_fcu=0.00, alpha_vrf=0.00),
+]
+
+# EEWH 2019 Edition Table 2-4.10 (official master eewh_2019_v3_master.xlsx)
+SAVING_TECH_RULES_2019: list[SavingTechRule] = [
+    SavingTechRule("A1", "α1", "空氣側變風量系統（AHU 變風量／FCU、VRF 自動變風量）", 0.10, "2019 表 2-4.10：AHU 0.10 / FCU 0.04 / VRF 0.05。附變頻/VAV控制圖說。", alpha_ahu=0.10, alpha_fcu=0.04, alpha_vrf=0.05),
+    SavingTechRule("A2_1", "α2", "冰水 VWV：一次定頻／二次變頻冰水系統（含二次以上）", 0.03, "2019 表 2-4.10：AHU/FCU 0.03。", alpha_ahu=0.03, alpha_fcu=0.03, alpha_vrf=None),
+    SavingTechRule("A2_2", "α2", "冰水 VWV：一次變頻／二次變頻冰水系統（含二次以上）", 0.04, "2019 表 2-4.10：AHU/FCU 0.04。", alpha_ahu=0.04, alpha_fcu=0.04, alpha_vrf=None),
+    SavingTechRule("A2_3", "α2", "冰水 VWV：一次變頻冰水系統", 0.05, "2019 表 2-4.10：AHU/FCU 0.05。", alpha_ahu=0.05, alpha_fcu=0.05, alpha_vrf=None),
+    SavingTechRule("A3_NO_BYPASS", "α3", "全熱交換器系統（無外氣旁通自動控制）*1", 0.05, f"2019 表 2-4.10：0.05（各系統）。{GAMMA_345_DEF}", alpha_ahu=0.05, alpha_fcu=0.05, alpha_vrf=0.05, ratio_definition=GAMMA_345_DEF, dep_group="a3"),
+    SavingTechRule("A3_BYPASS", "α3", "全熱交換器系統（有外氣旁通自動控制）*1", 0.06, f"2019 表 2-4.10：0.06（各系統）。{GAMMA_345_DEF}", alpha_ahu=0.06, alpha_fcu=0.06, alpha_vrf=0.06, ratio_definition=GAMMA_345_DEF, dep_group="a3"),
+    SavingTechRule("A4", "α4", "CO2 濃度控制外氣系統 *1", 0.04, f"2019 表 2-4.10：0.04（各系統）。{GAMMA_345_DEF}", alpha_ahu=0.04, alpha_fcu=0.04, alpha_vrf=0.04, ratio_definition=GAMMA_345_DEF, dep_group="a4"),
+    SavingTechRule("A5_DAY_FCU", "α5", "外氣冷房系統（日間：FCU/PAH/VRF 外氣處理器）*1", 0.03, f"2019 表 2-4.10：北0.03/中0.02/南0.01。{GAMMA_345_DEF}", alpha_ahu=None, alpha_fcu=0.03, alpha_vrf=0.03, ratio_definition=GAMMA_345_DEF, dep_group="a5", is_climate_a5=True, climate_alphas=(0.03, 0.02, 0.01)),
+    SavingTechRule("A5_DAY_AHU", "α5", "外氣冷房系統（日間：AHU 附回風機及排氣控制，不計入相依折減）", 0.04, "2019 表 2-4.10：北0.04/中0.03/南0.02。", alpha_ahu=0.04, alpha_fcu=None, alpha_vrf=None, dep_group=None, is_climate_a5=True, climate_alphas=(0.04, 0.03, 0.02)),
+    SavingTechRule("A5_24H_FCU", "α5", "外氣冷房系統（24Hr：FCU/PAH/VRF 外氣處理器）*1", 0.03, f"2019 表 2-4.10：北0.03/中0.02/南0.01。{GAMMA_345_DEF}", alpha_ahu=None, alpha_fcu=0.03, alpha_vrf=0.03, ratio_definition=GAMMA_345_DEF, dep_group="a5", is_climate_a5=True, climate_alphas=(0.03, 0.02, 0.01)),
+    SavingTechRule("A5_24H_AHU", "α5", "外氣冷房系統（24Hr：AHU 附回風機及排氣控制，不計入相依折減）", 0.05, "2019 表 2-4.10：北0.05/中0.04/南0.03。", alpha_ahu=0.05, alpha_fcu=None, alpha_vrf=None, dep_group=None, is_climate_a5=True, climate_alphas=(0.05, 0.04, 0.03)),
+    SavingTechRule("A6", "α6", "冷卻水 VWV 系統（一次變頻冷卻水系統）", 0.01, "2019 表 2-4.10：0.01。", alpha_ahu=0.01, alpha_fcu=0.01, alpha_vrf=0.01),
+    SavingTechRule("A7_1", "α7", "冷卻散熱系統：出水溫度控制", 0.02, "2019 表 2-4.10：AHU/VRF 0.02、FCU 0.03。", alpha_ahu=0.02, alpha_fcu=0.03, alpha_vrf=0.02),
+    SavingTechRule("A7_2", "α7", "冷卻散熱系統：濕球溫度及水溫變頻控制", 0.03, "2019 表 2-4.10：AHU/VRF 0.03、FCU 0.04。", alpha_ahu=0.03, alpha_fcu=0.04, alpha_vrf=0.03),
+    SavingTechRule("A7_3", "α7", "冷卻散熱系統：最佳趨近溫度變頻控制", 0.04, "2019 表 2-4.10：AHU/VRF 0.04、FCU 0.05。", alpha_ahu=0.04, alpha_fcu=0.05, alpha_vrf=0.04),
+    SavingTechRule("A8_C", "α8", "BEMS 能源管理系統：C 級 BEMS *4", 0.03, f"{BEMS_C_DEF} 若只控制熱源系統僅以 60% 計。", alpha_ahu=0.03, alpha_fcu=0.03, alpha_vrf=0.03, is_bems=True),
+    SavingTechRule("A8_B", "α8", "BEMS 能源管理系統：B 級 BEMS *4", 0.06, f"{BEMS_B_DEF} 若只控制熱源系統僅以 60% 計。", alpha_ahu=0.06, alpha_fcu=0.06, alpha_vrf=0.06, is_bems=True),
+    SavingTechRule("A8_A", "α8", "BEMS 能源管理系統：A 級 BEMS *4", 0.10, f"{BEMS_A_DEF} 若只控制熱源系統僅以 60% 計。", alpha_ahu=0.10, alpha_fcu=0.10, alpha_vrf=0.10, is_bems=True),
+    SavingTechRule("A9_TAB", "α9", "空調系統測試調整平衡（TAB）*5", 0.04, "附合格 TAB 測試調整平衡報告書。", alpha_ahu=0.04, alpha_fcu=0.04, alpha_vrf=0.04),
+    SavingTechRule("A10_CX", "α10", "空調系統效能驗證（Cx）*5", 0.06, "附空調系統功能驗證（Cx）報告書。", alpha_ahu=0.06, alpha_fcu=0.06, alpha_vrf=0.06),
+    SavingTechRule("A11_ICE", "α11", "空調儲冰系統優惠係數（0.4 × 融冰使用率）", 0.40, "採用率欄請填「融冰使用率（0~1）」。", alpha_ahu=0.40, alpha_fcu=0.40, alpha_vrf=0.40),
+    SavingTechRule("A12_CUSTOM", "α12", "自薦空調節能技術（須經審查委員會認可）", 0.00, "請於自訂 α 欄位填入經審查認可之優惠係數。", alpha_ahu=0.00, alpha_fcu=0.00, alpha_vrf=0.00),
+]
+
+# Legacy T01-T08 backward compatibility map for previously saved .eewh.json files
+LEGACY_SAVING_TECH_RULES: dict[str, SavingTechRule] = {
+    "T01": SavingTechRule("T01", "α1", "冰水主機變頻控制（舊版代碼）", 0.06, "舊版專案代碼相容"),
+    "T02": SavingTechRule("T02", "α2", "冰水泵變頻 VWV（舊版代碼）", 0.04, "舊版專案代碼相容"),
+    "T03": SavingTechRule("T03", "α7", "冷卻水泵／冷卻水塔變頻（舊版代碼）", 0.03, "舊版專案代碼相容"),
+    "T04": SavingTechRule("T04", "α1", "空調箱變風量控制 VAV（舊版代碼）", 0.04, "舊版專案代碼相容"),
+    "T05": SavingTechRule("T05", "α3", "全熱交換器 ERV（舊版代碼）", 0.03, "舊版專案代碼相容", dep_group="a3"),
+    "T06": SavingTechRule("T06", "α4", "CO2 濃度外氣控制 DCV（舊版代碼）", 0.03, "舊版專案代碼相容", dep_group="a4"),
+    "T07": SavingTechRule("T07", "α8", "BEMS 群控（舊版代碼）", 0.04, "舊版專案代碼相容", is_bems=True),
+    "T08": SavingTechRule("T08", "α11", "儲冰／熱回收（舊版代碼）", 0.05, "舊版專案代碼相容"),
+}
+
+SAVING_TECH_RULES: list[SavingTechRule] = SAVING_TECH_RULES_2023
+
+NORTH_CITIES = {"台北市", "新北市", "基隆市", "桃園市", "新竹市", "新竹縣", "宜蘭縣"}
+CENTRAL_CITIES = {"苗栗縣", "台中市", "彰化縣", "南投縣", "雲林縣", "花蓮縣"}
+
+
+def get_climate_zone_index(city: str) -> int:
+    """Return 0=北部, 1=中部, 2=南部 for Table 2-4.8 α5 climate lookup."""
+    if city in NORTH_CITIES:
+        return 0
+    if city in CENTRAL_CITIES:
+        return 1
+    return 2
+
+
+def get_saving_tech_rules(ruleset_id: str) -> list[SavingTechRule]:
+    return SAVING_TECH_RULES_2019 if ruleset_id == "eewh_2019_bc" else SAVING_TECH_RULES_2023
+
+
+def get_pd_table(ruleset_id: str) -> list[PdAdjustmentItem]:
+    return PD_ADJUSTMENT_2019 if ruleset_id == "eewh_2019_bc" else PD_ADJUSTMENT_2023
 
 BERS_RATING_TIERS: list[dict[str, Any]] = [
     {"grade": "1+", "label": "第 1+ 級（近零碳建築）", "min_score": 90.0, "next_grade": None, "next_score": None},
@@ -126,11 +259,38 @@ def get_ruleset(ruleset_id: str) -> dict[str, Any]:
     return RULESET_VERSIONS.get(ruleset_id, RULESET_VERSIONS["eberse_2024"])
 
 
+def _serialize_tech(t: SavingTechRule) -> dict[str, Any]:
+    return {
+        "code": t.code,
+        "alphaCode": t.alphaCode,
+        "label": t.label,
+        "alpha": t.alpha,
+        "alphaAhu": t.alpha_ahu,
+        "alphaFcu": t.alpha_fcu,
+        "alphaVrf": t.alpha_vrf,
+        "evidenceHint": t.evidence_hint,
+        "ratioDefinition": t.ratio_definition,
+        "depGroup": t.dep_group,
+        "isBems": t.is_bems,
+        "isClimateA5": t.is_climate_a5,
+        "climateAlphas": list(t.climate_alphas) if t.climate_alphas else None,
+    }
+
+
 def serialize_rulesets_payload() -> dict[str, Any]:
     return {
         "rulesets": list(RULESET_VERSIONS.values()),
         "zones": [{"code": z.code, "label": z.label, "aeui": z.aeui, "leui": z.leui, "eeui": z.eeui, "lpdBase": z.lpd_base, "exempt": z.exempt} for z in ZONE_BENCHMARKS.values()],
-        "savingTechs": [{"code": t.code, "label": t.label, "alpha": t.alpha, "evidenceHint": t.evidence_hint} for t in SAVING_TECH_RULES],
+        "savingTechs": [_serialize_tech(t) for t in SAVING_TECH_RULES_2023],
+        "savingTechsByVersion": {
+            "2023": [_serialize_tech(t) for t in SAVING_TECH_RULES_2023],
+            "2019": [_serialize_tech(t) for t in SAVING_TECH_RULES_2019],
+        },
+        "pdTablesByVersion": {
+            "2023": [{"code": p.code, "label": p.label, "pdPa": p.pd_pa, "note": p.note} for p in PD_ADJUSTMENT_2023],
+            "2019": [{"code": p.code, "label": p.label, "pdPa": p.pd_pa, "note": p.note} for p in PD_ADJUSTMENT_2019],
+        },
+        "fanSubTypes": list(FAN_SUBTYPE_COEFFS.values()),
         "ratingTiers": BERS_RATING_TIERS,
         "cities": [{"name": k, "ur": v} for k, v in CITY_UR_DEFAULTS.items()],
         "eewhCategories": list(EEWH_RS42_RULES.values()),

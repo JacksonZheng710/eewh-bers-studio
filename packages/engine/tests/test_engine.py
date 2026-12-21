@@ -671,6 +671,82 @@ class EngineRegressionTests(unittest.TestCase):
         self.assertIn("L相當=55.9m", prov_map["vrf_OU-4"])
         self.assertIn("實際CSPF=5.779", prov_map["vrf_OU-4"])
 
+    def test_reviewer_8_regulatory_upgrades(self) -> None:
+        """Verify all 8 reviewer regulatory fixes: PFci/PPci backend lock, PD table, 2019/2023 Table 2-4.8, α3~α5 90%/80%, BEMS 60%, <=50RT EAC=1-EE, per-chiller area."""
+        from eewh_bers.models import (
+            BuildingMeta, ChillerUnit, FanUnit, HvacConfig, Project, PumpUnit,
+            SavingTechSelection, Scenario, SpaceItem,
+        )
+
+        # 1 & 2. PFci (eq. 2-4.13b & 2-4.14 + PD) & PPci (eq. 2-4.13a) strictly backend-computed (ignores user baselinePowerKw)
+        scn = Scenario(
+            name="StandardPFciPPci",
+            hvac=HvacConfig(
+                chillers=[ChillerUnit(tag="CH-1", chillerType="水冷離心", capacityUsrt=100.0, cop=6.0, inputPowerKw=58.6, towerPowerKw=3.7, servedAreaM2=1500.0)],
+                fans=[
+                    FanUnit(tag="AHU-1", systemType="AHU", fanSubType="ahu", airflowCmm=180.0, motorPowerKw=6.0, fmeEfficiency=0.865, pdItems=["PD_RET", "PD_MERV9"], baselinePowerKw=999.0),
+                    FanUnit(tag="FCU-1", systemType="FCU", fanSubType="fcu_concealed", airflowCmm=60.0, motorPowerKw=0.6, fmeEfficiency=1.0, baselinePowerKw=999.0),
+                ],
+                pumps=[
+                    PumpUnit(tag="CHP-1", pumpRole="chilled", flowLpm=500.0, headM=20.0, motorPowerKw=5.0, baselinePowerKw=999.0),
+                    PumpUnit(tag="CWP-1", pumpRole="condenser", flowLpm=600.0, headM=18.0, motorPowerKw=4.5, baselinePowerKw=999.0),
+                ],
+                savingTechs=[
+                    # 3 & 5. α3 (0.03 AHU) + α4 (0.03 AHU) + α5_DAY_FCU (0.03 North) -> 3 items => 80% discount
+                    SavingTechSelection(code="A3_NO_BYPASS", enabled=True, areaRatio=1.0, systemKind="ahu"),
+                    SavingTechSelection(code="A4", enabled=True, areaRatio=1.0, systemKind="ahu"),
+                    SavingTechSelection(code="A5_DAY_FCU", enabled=True, areaRatio=1.0, systemKind="fcu"),
+                    # 6. BEMS A-class (0.10) heat-source-only => 60% = 0.06
+                    SavingTechSelection(code="A8_A", enabled=True, areaRatio=1.0, bemsHeatSourceOnly=True),
+                ],
+            ),
+        )
+        prj_2023 = Project(
+            assessmentMode="eac_only", rulesetId="eewh_2023_bc",
+            meta=BuildingMeta(projectName="Test2023", city="台北市"),
+            spaces=[SpaceItem(floor="1F", name="Main", areaM2=1500.0, zoneCode="B2_OFFICE")],
+            scenarios=[scn], activeScenarioId=scn.id,
+        )
+        res23 = calculate_all_scenarios(prj_2023).scenarios[0].result
+        assert res23 is not None
+        # Expected Rm (2023): (0.03 + 0.03 + 0.03) * 0.80 + 0.10 * 0.60 = 0.072 + 0.06 = 0.132
+        self.assertAlmostEqual(res23.eacRmCredit, 0.132, places=3)
+        # Expected PFci: AHU SAi=3000 L/s, PD=250Pa -> PWi=3000*0.0021 + 250*3000/650000 = 7.4538, PFci=7.4538/0.865=8.617; FCU SAi=1000 -> 0.841; total=9.458 -> ratio=6.6/9.458=0.698
+        self.assertAlmostEqual(res23.eacFanRatio or 0.0, 0.698, delta=0.005)
+        # Expected PPci: 100RT=351.6kW -> SWci=13.3256 -> PPci_c=9.301; SWhi=15.0133 -> PPci_h=5.585; sum=14.886 -> ratio=9.5/14.886=0.638
+        self.assertAlmostEqual(res23.eacPumpRatio or 0.0, 0.638, delta=0.005)
+        # 8. Per-chiller servedAreaM2 -> Acs = 1500 / 100 = 15.0
+        self.assertAlmostEqual(res23.acsM2PerUsrt or 0.0, 15.0, places=2)
+        # 6. B/A BEMS Cx reminder diagnostic present
+        self.assertTrue(any("Cx" in d.message for d in res23.diagnostics))
+
+        # 3. Same project switched to EEWH 2019 (Table 2-4.10): A3=0.05, A4=0.04, A5_DAY_FCU=0.03 -> (0.12)*0.80 + 0.06 = 0.156
+        prj_2019 = prj_2023.model_copy(deep=True)
+        prj_2019.rulesetId = "eewh_2019_bc"
+        res19 = calculate_all_scenarios(prj_2019).scenarios[0].result
+        assert res19 is not None
+        self.assertAlmostEqual(res19.eacRmCredit, 0.156, places=3)
+
+        # 7. <= 50 USRT central system uses eq. (2-4.15): EAC = 1.0 - EE
+        scn_small = Scenario(
+            name="Small40RT",
+            hvac=HvacConfig(
+                smallCentralMode="auto",
+                smallCentralEe=0.25,
+                chillers=[ChillerUnit(tag="CH-S", chillerType="水冷螺旋", capacityUsrt=40.0, cop=5.2, inputPowerKw=27.0, servedAreaM2=600.0)],
+            ),
+        )
+        prj_small = Project(
+            assessmentMode="eac_only", rulesetId="eewh_2023_bc",
+            meta=BuildingMeta(projectName="Small50RT"),
+            spaces=[SpaceItem(floor="1F", name="Main", areaM2=600.0, zoneCode="B2_OFFICE")],
+            scenarios=[scn_small], activeScenarioId=scn_small.id,
+        )
+        res_sm = calculate_all_scenarios(prj_small).scenarios[0].result
+        assert res_sm is not None
+        self.assertAlmostEqual(res_sm.eacCentral or 0.0, 0.75, places=2)
+        self.assertTrue(any("2-4.15" in d.message for d in res_sm.diagnostics))
+
 
 if __name__ == "__main__":
     unittest.main()
