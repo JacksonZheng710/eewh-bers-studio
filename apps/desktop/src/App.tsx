@@ -1,74 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
-import { calculateProject, fetchDemoProject, fetchRulesets } from './api';
+import { AlertCircle, AlertTriangle, Bug, ChevronDown, ChevronUp, Clock, ImagePlus, Info, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import { calculateProject, fetchCrashLog, fetchDemoProject, fetchRulesets } from './api';
+import { DrawingImportModal } from './components/DrawingImportModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { ExportView } from './components/ExportView';
 import { OverviewDashboard } from './components/OverviewDashboard';
+import { ReviewModePanel } from './components/ReviewModePanel';
 import { SchemaGrid } from './components/SchemaGrid';
 import { KpiStrip, LeftRail, TopBar } from './components/ShellChrome';
-import type { AssessmentMode, CatalogItem, ChillerUnit, FanUnit, FormulaProvenance, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, Scenario, ScenarioComparison, SpaceItem, VrfSystem } from './types';
+import type { AssessmentMode, CatalogItem, ChillerUnit, DrawingCandidate, EvidenceImage, FanUnit, FormulaProvenance, HourlyLoadRow, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, SavingTechSelection, Scenario, ScenarioComparison, SpaceItem, UpdateCheckResult, VrfSystem } from './types';
+import { compressImageFile } from './utils/imageCompress';
+import { buildStarterProject, SAVING_TECH_SPEC_TEMPLATES, type StarterTemplateKind } from './utils/templates';
 
-type HvacTab = 'chillers' | 'fans' | 'pumps' | 'vrf' | 'individual' | 'techs';
+type HvacTab = 'chillers' | 'fans' | 'pumps' | 'vrf' | 'individual' | 'techs' | 'hsc';
 const AUTOSAVE_KEY = 'eewh_bers_autosave_v1';
+const RECENT_KEY = 'eewh_bers_recent_v1';
+interface RecentEntry { name: string; filePath: string; savedAt: string }
 const uid = (p: string) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
 const num = (v: string | undefined, d = 0) => { const n = parseFloat((v || '').replace(/,/g, '')); return Number.isNaN(n) ? d : n; };
-
-function createBlankProject(mode: AssessmentMode, rulesetId: Project['rulesetId'], defaultCatalog: CatalogItem[]): Project {
-  const scnId = uid('scn');
-  return {
-    schemaVersion: 1,
-    id: uid('prj'),
-    assessmentMode: mode,
-    rulesetId,
-    meta: {
-      projectName: '未命名新建／改善案件',
-      applicationNo: '',
-      applicant: '',
-      assessor: '',
-      address: '',
-      city: '台北市',
-      buildingType: 'non_residential',
-      eewhCategory: 'BC',
-      hscBuildingClass: 'general',
-      stage: 'candidate',
-      buildingSummary: '',
-      ur: 1.0,
-      beta1: 0.494,
-      cfe: 0.8,
-      elevatorEf: 0,
-      es: 0.06,
-      weightA: 0.5,
-      weightB: 0.5,
-      weightC: 0,
-      ehwe: 0,
-      hotWaterHpcKw: 0,
-      designCoolingLoadKw: 0,
-      revisionLabel: 'V1 初評',
-    },
-    spaces: [
-      { id: uid('sp'), floor: '1F', name: '主要辦公空間', count: 1, areaM2: 500, ceilingHeightM: 3.2, zoneCode: 'B2_OFFICE', isAirConditioned: true, isExempt: false, sourceTag: 'manual' },
-    ],
-    catalog: defaultCatalog,
-    scenarios: [
-      {
-        id: scnId,
-        name: '基準方案',
-        role: 'baseline',
-        description: '',
-        stale: true,
-        hvac: { chillers: [], fans: [], pumps: [], vrfSystems: [], individualUnits: [], savingTechs: [], inacFactor: 1.0, centralServedAreaM2: 0 },
-        lighting: [],
-        envelope: {
-          mode: 'direct_input',
-          direct: { eevValue: 0.2, sourceNote: '專家診斷預設 0.20' },
-          simplified: { roofAreaM2: 0, roofUValue: 0.72, wallAreaM2: 0, windowAreaM2: 0, windowShgc: 0.45, shadingFactorKi: 0.8 },
-        },
-        extras: { pvAnnualKwh: 0, renewableBonusFactor: 0, renewableBonusScore: 0, notes: '' },
-      },
-    ],
-    activeScenarioId: scnId,
-  };
-}
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
@@ -83,10 +32,41 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [showExcel, setShowExcel] = useState(false);
+  const [showDrawing, setShowDrawing] = useState(false);
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [reviewMode, setReviewMode] = useState(false);
   const [provModal, setProvModal] = useState<FormulaProvenance | null>(null);
   const [drawer, setDrawer] = useState<{ kind: 'chiller' | 'vrf'; id: string } | null>(null);
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [undoStack, setUndoStack] = useState<Project[]>([]);
+  const [redoStack, setRedoStack] = useState<Project[]>([]);
+  const [recentFiles, setRecentFiles] = useState<RecentEntry[]>(() => {
+    try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') as RecentEntry[]; } catch { return []; }
+  });
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [showBugModal, setShowBugModal] = useState(false);
+  const [crashLog, setCrashLog] = useState<{ path: string; content: string; engineVersion: string } | null>(null);
+  const [bugIncludeProject, setBugIncludeProject] = useState(false);
+  const [hourlyPasteText, setHourlyPasteText] = useState('');
+
+  const recordRecent = (name: string, filePath: string | null) => {
+    if (!filePath) return;
+    setRecentFiles((prev) => {
+      const next = [{ name, filePath, savedAt: new Date().toLocaleString() }, ...prev.filter((x) => x.filePath !== filePath)].slice(0, 8);
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!window.eewhDesktop?.checkForUpdates) return;
+    const t = setTimeout(() => {
+      window.eewhDesktop?.checkForUpdates?.().then((res) => { if (res?.hasUpdate) setUpdateInfo(res); }).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => { document.documentElement.setAttribute('data-theme', theme); }, [theme]);
   useEffect(() => {
@@ -119,7 +99,21 @@ export default function App() {
 
   useEffect(() => {
     if (!project) return;
-    try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(project)); } catch { /* ignore quota */ }
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(project));
+    } catch {
+      try {
+        const slim: Project = {
+          ...project,
+          appendixPhotos: [],
+          scenarios: project.scenarios.map((s) => ({
+            ...s,
+            hvac: { ...s.hvac, savingTechs: s.hvac.savingTechs.map((t) => ({ ...t, evidenceImages: [] })) },
+          })),
+        };
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(slim));
+      } catch { /* ignore */ }
+    }
   }, [project]);
 
   useEffect(() => {
@@ -155,6 +149,7 @@ export default function App() {
         if (!res) return;
         setCurrentFilePath(res.filePath);
         setDirty(false);
+        recordRecent(project.meta.projectName, res.filePath);
         notify(`已儲存專案檔：${res.filePath}`);
       } else {
         const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
@@ -185,7 +180,10 @@ export default function App() {
         setComparisons(calc.comparisons);
         setCurrentFilePath(filePath);
         setDirty(false);
+        setUndoStack([]);
+        setRedoStack([]);
         setDrawer(null);
+        recordRecent(calc.project.meta.projectName, filePath);
         notify(`已開啟專案：${calc.project.meta.projectName}`);
       } catch (e) {
         notify(`開啟專案失敗：${e instanceof Error ? e.message : String(e)}`);
@@ -207,24 +205,146 @@ export default function App() {
     }
   };
 
-  const handleNewProject = async () => {
+  const handleNewProject = () => {
     if (!project || !rulesets) return;
-    if (dirty && !window.confirm('目前專案有尚未儲存的變更，確定要建立全新空白專案嗎？')) return;
-    const blank = createBlankProject(project.assessmentMode, project.rulesetId, rulesets.defaultCatalog || []);
+    if (dirty && !window.confirm('目前專案有尚未儲存的變更，確定要建立新專案嗎？')) return;
+    setShowNewModal(true);
+  };
+
+  const handleCreateStarter = async (kind: StarterTemplateKind) => {
+    if (!project || !rulesets) return;
+    const starter = buildStarterProject(kind, project.assessmentMode, project.rulesetId, rulesets.defaultCatalog || []);
+    setShowNewModal(false);
     setCurrentFilePath(null);
     setDirty(false);
     setDrawer(null);
     setSection('project');
-    await runCalc(blank);
-    notify('已建立全新空白專案，請從「01 專案與法規設定」開始填寫。');
+    await runCalc(starter);
+    notify(`已建立「${starter.meta.projectName}」，請依序確認設定與設備表。`);
+  };
+
+  const dupItem = <T extends { id: string; tag?: string; name?: string }>(arr: T[], id: string, prefix: string): T[] => {
+    const idx = arr.findIndex((x) => x.id === id);
+    if (idx < 0) return arr;
+    const clone: T = JSON.parse(JSON.stringify(arr[idx]));
+    clone.id = uid(prefix);
+    if (typeof clone.tag === 'string' && clone.tag) clone.tag = `${clone.tag}-複製`;
+    if (typeof clone.name === 'string' && clone.name) clone.name = `${clone.name} (複製)`;
+    const next = [...arr];
+    next.splice(idx + 1, 0, clone);
+    return next;
+  };
+
+  const handleOpenRecent = async (filePath: string) => {
+    if (!window.eewhDesktop?.readProjectFileByPath) return;
+    if (dirty && !window.confirm('目前專案有尚未儲存的變更，確定要切換專案嗎？')) return;
+    const picked = await window.eewhDesktop.readProjectFileByPath(filePath);
+    if (!picked) { notify('找不到該專案檔（可能已移動或刪除）。'); return; }
+    try {
+      const parsed = JSON.parse(picked.content) as Project;
+      const calc = await calculateProject(parsed);
+      setProject(calc.project);
+      setComparisons(calc.comparisons);
+      setCurrentFilePath(picked.filePath);
+      setDirty(false);
+      setUndoStack([]);
+      setRedoStack([]);
+      setShowNewModal(false);
+      recordRecent(calc.project.meta.projectName, picked.filePath);
+      notify(`已開啟最近專案：${calc.project.meta.projectName}`);
+    } catch (e) {
+      notify(`開啟失敗：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleUndo = () => {
+    if (!project || undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((s) => [...s.slice(-39), project]);
+    setProject(prev);
+    setDirty(true);
+    notify('已復原上一步變更（Ctrl+Z）。');
+  };
+
+  const handleRedo = () => {
+    if (!project || redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((s) => s.slice(0, -1));
+    setUndoStack((s) => [...s.slice(-39), project]);
+    setProject(next);
+    setDirty(true);
+    notify('已重做變更（Ctrl+Y）。');
+  };
+
+  const handleApplyDrawingCandidates = (picked: DrawingCandidate[]) => {
+    if (!picked.length) return;
+    setScn((s) => {
+      const h = { ...s.hvac };
+      let lgt = [...s.lighting];
+      for (const c of picked) {
+        const f = c.fields;
+        if (c.target === 'chillers') {
+          h.chillers = [...h.chillers, { id: uid('ch'), tag: String(f.tag || `CH-${h.chillers.length + 1}`), brandModel: String(f.brandModel || ''), chillerType: String(f.chillerType || '水冷變頻螺旋'), capacityUsrt: Number(f.capacityUsrt || 100), cop: Number(f.cop || 5.5), htFactor: 1, inputPowerKw: Number(f.inputPowerKw || 60), towerPowerKw: 3.7, units: Number(f.units || 1), servedSpaceIds: [], notes: `圖說:${c.location}` }];
+        } else if (c.target === 'vrf') {
+          h.vrfSystems = [...h.vrfSystems, { id: uid('vrf'), tag: String(f.tag || `VRF-${h.vrfSystems.length + 1}`), brandModel: '', outdoorCapacityKw: Number(f.outdoorCapacityKw || 28), indoorTotalCapacityKw: Number(f.indoorTotalCapacityKw || 28), cspf: Number(f.cspf || 5.2), inputPowerKw: 8, horizontalPipeM: 18, verticalPipeM: 4, bendCount: 4, branchCount: 2, servedAreaM2: Number(f.servedAreaM2 || 180), servedSpaceIds: [], notes: `圖說:${c.location}` }];
+        } else if (c.target === 'fans') {
+          h.fans = [...h.fans, { id: uid('fan'), tag: String(f.tag || `AHU-${h.fans.length + 1}`), systemType: (String(f.systemType || 'AHU') as FanUnit['systemType']), mode: 'detailed', airflowCmm: Number(f.airflowCmm || 200), staticPressurePa: Number(f.staticPressurePa || 350), motorPowerKw: Number(f.motorPowerKw || 2.2), units: Number(f.units || 1), notes: `圖說:${c.location}` }];
+        } else if (c.target === 'pumps') {
+          h.pumps = [...h.pumps, { id: uid('pmp'), tag: String(f.tag || `CHP-${h.pumps.length + 1}`), pumpRole: (String(f.pumpRole || 'chilled') as PumpUnit['pumpRole']), flowLpm: Number(f.flowLpm || 500), headM: Number(f.headM || 20), motorPowerKw: Number(f.motorPowerKw || 5.5), units: Number(f.units || 1), notes: `圖說:${c.location}` }];
+        } else if (c.target === 'lighting') {
+          lgt = [...lgt, { id: uid('lgt'), spaceId: '', spaceName: String(f.spaceName || '圖說空間'), fixtureModel: String(f.fixtureModel || 'LED 燈具'), wattsPerUnit: Number(f.wattsPerUnit || 22), quantity: Number(f.quantity || 10), controlFactor: Number(f.controlFactor || 1), notes: `圖說:${c.location}` }];
+        }
+      }
+      return { ...s, hvac: h, lighting: lgt };
+    });
+    notify(`已從圖說匯入 ${picked.length} 筆設備，請按【計算】更新結果。`);
+  };
+
+  const handleOpenBugModal = async () => {
+    setShowBugModal(true);
+    try { setCrashLog(await fetchCrashLog()); } catch { setCrashLog(null); }
+  };
+
+  const handleManualUpdateCheck = async () => {
+    if (!window.eewhDesktop?.checkForUpdates) { notify('目前為瀏覽器開發模式，請於桌面安裝版檢查更新。'); return; }
+    const r = await window.eewhDesktop.checkForUpdates();
+    setUpdateInfo(r);
+    setShowUpdateModal(true);
+  };
+
+  const handleWindowDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    if (file.name.toLowerCase().endsWith('.json')) {
+      e.preventDefault();
+      try {
+        const parsed = JSON.parse(await file.text()) as Project;
+        if (!parsed?.meta || !Array.isArray(parsed.scenarios)) throw new Error('非有效的 .eewh.json 專案檔');
+        const calc = await calculateProject(parsed);
+        setProject(calc.project);
+        setComparisons(calc.comparisons);
+        setCurrentFilePath(null);
+        setDirty(false);
+        setUndoStack([]);
+        setRedoStack([]);
+        notify(`已透過拖放開啟專案：${calc.project.meta.projectName}`);
+      } catch (err) {
+        notify(`拖放開檔失敗：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setProvModal(null); setDrawer(null); setShowExcel(false); }
+      const target = e.target as HTMLElement | null;
+      const inInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if (e.key === 'Escape') { setProvModal(null); setDrawer(null); setShowExcel(false); setShowDrawing(false); setShowNewModal(false); setShowBugModal(false); setShowUpdateModal(false); }
       else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runCalc(); }
       else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); handleSaveProject(e.shiftKey); }
       else if ((e.ctrlKey || e.metaKey) && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); handleOpenProject(); }
+      else if (!inInput && (e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); handleUndo(); }
+      else if (!inInput && (e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y' || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) { e.preventDefault(); handleRedo(); }
       else if (e.altKey && e.key >= '1' && e.key <= '8') setSection((['project', 'spaces', 'hvac', 'lighting', 'envelope', 'extras', 'overview', 'export'] as NavSection[])[Number(e.key) - 1]);
     };
     window.addEventListener('keydown', onKey);
@@ -234,8 +354,25 @@ export default function App() {
   if (bootError) return <div className="card" style={{ maxWidth: 620, margin: '40px auto', padding: 28 }}><h2>無法連線至 EEWH-BERS 引擎</h2><p className="status-danger">{bootError}</p><button type="button" className="btn-primary" onClick={() => window.location.reload()}>重新連線</button></div>;
   if (!project || !activeScn || !rulesets) return <div style={{ padding: 40, textAlign: 'center' }}>正在啟動 EEWH-BERS Studio…</div>;
 
-  const setPrj = (fn: (p: Project) => Project) => { setDirty(true); setProject((p) => { if (!p) return p; const n = fn(p); return { ...n, scenarios: n.scenarios.map((s) => ({ ...s, stale: true })) }; }); };
-  const setScn = (fn: (s: Scenario) => Scenario) => { setDirty(true); setProject((p) => p ? { ...p, scenarios: p.scenarios.map((s) => s.id === p.activeScenarioId ? { ...fn(s), stale: true } : s) } : p); };
+  const setPrj = (fn: (p: Project) => Project) => {
+    setDirty(true);
+    setProject((p) => {
+      if (!p) return p;
+      setUndoStack((st) => [...st.slice(-39), p]);
+      setRedoStack([]);
+      const n = fn(p);
+      return { ...n, scenarios: n.scenarios.map((s) => ({ ...s, stale: true })) };
+    });
+  };
+  const setScn = (fn: (s: Scenario) => Scenario) => {
+    setDirty(true);
+    setProject((p) => {
+      if (!p) return p;
+      setUndoStack((st) => [...st.slice(-39), p]);
+      setRedoStack([]);
+      return { ...p, scenarios: p.scenarios.map((s) => s.id === p.activeScenarioId ? { ...fn(s), stale: true } : s) };
+    });
+  };
   const patchList = <T extends { id: string }>(arr: T[], id: string, patch: Partial<T>) => arr.map((x) => x.id === id ? { ...x, ...patch } : x);
 
   const applyCatalog = (c: CatalogItem) => {
@@ -315,11 +452,15 @@ export default function App() {
   const drawerVrf = drawer?.kind === 'vrf' ? activeScn.hvac.vrfSystems.find((x) => x.id === drawer.id) : undefined;
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={handleWindowDrop}>
       <TopBar
         project={project} theme={theme} calculating={calculating} dirty={dirty} currentFilePath={currentFilePath}
+        reviewMode={reviewMode} canUndo={undoStack.length > 0} canRedo={redoStack.length > 0}
         onToggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
         onSwitchMode={handleSwitchMode}
+        onToggleReviewMode={() => setReviewMode((v) => !v)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
         onNewProject={handleNewProject}
         onOpenProject={handleOpenProject}
         onSaveProject={handleSaveProject}
@@ -330,8 +471,11 @@ export default function App() {
         onDeleteScenario={handleDeleteScenario}
         onReorderScenarios={handleReorderScenarios}
         onSetScenarioRole={handleSetScenarioRole}
-        onOpenCompare={() => setSection('overview')} onOpenExcelImport={() => setShowExcel(true)}
-        onCalculate={() => runCalc()} onOpenExport={() => setSection('export')}
+        onOpenCompare={() => { setReviewMode(false); setSection('overview'); }}
+        onOpenExcelImport={() => setShowExcel(true)}
+        onOpenDrawingImport={() => setShowDrawing(true)}
+        onCalculate={() => runCalc()}
+        onOpenExport={() => { setReviewMode(false); setSection('export'); }}
       />
 
       <div className={`shell-body ${collapsed ? 'rail-collapsed' : ''}`}>
@@ -342,7 +486,17 @@ export default function App() {
           <div className="workspace-split">
             <main className="workspace-content">
               {toast && <div className="badge-ok" style={{ padding: '7px 12px', borderRadius: 6, alignSelf: 'flex-start' }}>{toast}</div>}
+              {updateInfo?.hasUpdate && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', borderRadius: 8, background: 'var(--status-warn-bg)', color: 'var(--status-warn-fg)', fontSize: 12.5 }}>
+                  <span>發現新版本 <strong>{updateInfo.latestVersion}</strong>（目前 {updateInfo.currentVersion}）</span>
+                  <button type="button" style={{ fontSize: 12, padding: '3px 10px' }} onClick={() => setShowUpdateModal(true)}>查看更新說明與下載</button>
+                </div>
+              )}
 
+              {reviewMode ? (
+                <ReviewModePanel project={project} scenario={activeScn} onNotify={notify} />
+              ) : (
+                <>
               {section === 'project' && (
                 <div className="card">
                   <div className="card-header">
@@ -389,6 +543,7 @@ export default function App() {
                     ]}
                     onUpdateRow={(id, patch) => setPrj((p) => ({ ...p, spaces: patchList(p.spaces, id, patch) }))}
                     onAddRow={() => setPrj((p) => ({ ...p, spaces: [...p.spaces, { id: uid('spc'), floor: '1F', name: `新空間 ${p.spaces.length + 1}`, count: 1, areaM2: 100, ceilingHeightM: 3, zoneCode: 'B2_OFFICE', isAirConditioned: true, isExempt: false, sourceTag: 'manual' }] }))}
+                    onDuplicateRow={(id) => setPrj((p) => ({ ...p, spaces: dupItem(p.spaces, id, 'spc') }))}
                     onDeleteRow={(id) => setPrj((p) => ({ ...p, spaces: p.spaces.filter((x) => x.id !== id) }))}
                     onPasteRows={(lines) => { const add = lines.map((c) => ({ id: uid('spc'), floor: c[0] || '1F', name: c[1] || '貼上空間', count: Math.max(1, parseInt(c[3] || '1', 10) || 1), areaM2: Math.max(0, num(c[2] || c[1])), ceilingHeightM: 3, zoneCode: 'B2_OFFICE', isAirConditioned: true, isExempt: false, sourceTag: 'paste' })); setPrj((p) => ({ ...p, spaces: [...p.spaces, ...add] })); notify(`已貼上 ${add.length} 筆空間。`); }}
                   />
@@ -412,7 +567,7 @@ export default function App() {
                     </div>
                   </div>
                   <div className="subtabs">
-                    {([['chillers', `2.1 主機(${activeScn.hvac.chillers.length})`], ['fans', `2.2 風機(${activeScn.hvac.fans.length})`], ['pumps', `2.3 水泵(${activeScn.hvac.pumps.length})`], ['vrf', `VRF(${activeScn.hvac.vrfSystems.length})`], ['individual', `個別/箱型(${activeScn.hvac.individualUnits.length})`], ['techs', `表2-4.8(${activeScn.hvac.savingTechs.filter((t) => t.enabled).length})`]] as [HvacTab, string][]).map(([k, l]) => (
+                    {([['chillers', `2.1 主機(${activeScn.hvac.chillers.length})`], ['fans', `2.2 風機(${activeScn.hvac.fans.length})`], ['pumps', `2.3 水泵(${activeScn.hvac.pumps.length})`], ['vrf', `VRF(${activeScn.hvac.vrfSystems.length})`], ['individual', `個別/箱型(${activeScn.hvac.individualUnits.length})`], ['techs', `表2-4.8(${activeScn.hvac.savingTechs.filter((t) => t.enabled).length})`], ['hsc', 'HSC 逐時負荷']] as [HvacTab, string][]).map(([k, l]) => (
                       <button key={k} type="button" className={`subtab-btn ${hvacTab === k ? 'active' : ''}`} onClick={() => setHvacTab(k)}>{l}</button>
                     ))}
                   </div>
@@ -430,6 +585,7 @@ export default function App() {
                       onSelectRow={(r) => setDrawer({ kind: 'chiller', id: r.id })}
                       onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: patchList(s.hvac.chillers, id, patch) } }))}
                       onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, { id: uid('ch'), tag: `CH-${s.hvac.chillers.length + 1}`, brandModel: '', chillerType: '水冷變頻螺旋', capacityUsrt: 100, cop: 5.8, htFactor: 1, inputPowerKw: 60.6, towerPowerKw: 3.7, units: 1, servedSpaceIds: [], notes: '' }] } }))}
+                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: dupItem(s.hvac.chillers, id, 'ch') } }))}
                       onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: s.hvac.chillers.filter((x) => x.id !== id) } }))}
                       onPasteRows={(ls) => { setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, ...ls.map((c, i) => ({ id: uid('ch'), tag: c[0] || `CH-${i + 1}`, brandModel: c[1] || '', chillerType: c[2] || '水冷螺旋', capacityUsrt: num(c[3], 80), cop: num(c[4], 5.2), htFactor: 1, inputPowerKw: num(c[5]), towerPowerKw: 3.7, units: Math.max(1, parseInt(c[6] || '1', 10) || 1), servedSpaceIds: [], notes: '' }))] } })); notify(`已貼上 ${ls.length} 台主機。`); }}
                     />
@@ -447,6 +603,7 @@ export default function App() {
                       ]}
                       onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, id, patch) } }))}
                       onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: [...s.hvac.fans, { id: uid('fan'), tag: `AHU-${s.hvac.fans.length + 1}`, systemType: 'AHU', mode: 'detailed', airflowCmm: 200, staticPressurePa: 400, motorPowerKw: 3.7, baselinePowerKw: 4.5, units: 1, notes: '' }] } }))}
+                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: dupItem(s.hvac.fans, id, 'fan') } }))}
                       onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: s.hvac.fans.filter((x) => x.id !== id) } }))}
                     />
                   )}
@@ -462,6 +619,7 @@ export default function App() {
                       ]}
                       onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: patchList(s.hvac.pumps, id, patch) } }))}
                       onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: [...s.hvac.pumps, { id: uid('pmp'), tag: `CHP-${s.hvac.pumps.length + 1}`, pumpRole: 'chilled', flowLpm: 600, headM: 22, motorPowerKw: 5.5, baselinePowerKw: 6.2, units: 1, notes: '' }] } }))}
+                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: dupItem(s.hvac.pumps, id, 'pmp') } }))}
                       onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, pumps: s.hvac.pumps.filter((x) => x.id !== id) } }))}
                     />
                   )}
@@ -480,6 +638,7 @@ export default function App() {
                       onSelectRow={(r) => setDrawer({ kind: 'vrf', id: r.id })}
                       onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: patchList(s.hvac.vrfSystems, id, patch) } }))}
                       onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: [...s.hvac.vrfSystems, { id: uid('vrf'), tag: `VRF-${s.hvac.vrfSystems.length + 1}`, brandModel: '', outdoorCapacityKw: 28, indoorTotalCapacityKw: 30, cspf: 5.1, inputPowerKw: 8.5, horizontalPipeM: 18, verticalPipeM: 4, bendCount: 4, branchCount: 2, servedAreaM2: 180, servedSpaceIds: [], notes: '' }] } }))}
+                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: dupItem(s.hvac.vrfSystems, id, 'vrf') } }))}
                       onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, vrfSystems: s.hvac.vrfSystems.filter((x) => x.id !== id) } }))}
                     />
                   )}
@@ -495,32 +654,175 @@ export default function App() {
                       ]}
                       onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, individualUnits: patchList(s.hvac.individualUnits, id, patch) } }))}
                       onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, individualUnits: [...s.hvac.individualUnits, { id: uid('ind'), tag: `AC-${s.hvac.individualUnits.length + 1}`, brandModel: '', acCategory: 'split', capacityKw: 7.1, cspf: 5.5, inputPowerKw: 1.8, efficiencyTier: 1, units: 1, servedAreaM2: 60, servedSpaceIds: [], notes: '' }] } }))}
+                      onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, individualUnits: dupItem(s.hvac.individualUnits, id, 'ind') } }))}
                       onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, individualUnits: s.hvac.individualUnits.filter((x) => x.id !== id) } }))}
                     />
                   )}
                   {hvacTab === 'techs' && (
-                    <div className="table-wrap">
-                      <table className="data-grid">
-                        <thead><tr><th style={{ width: 52 }}>採用</th><th style={{ width: 60 }}>代碼</th><th>表 2-4.8 空調節能技術</th><th className="num" style={{ width: 78 }}>α</th><th className="num" style={{ width: 96 }}>面積比 r</th><th>佐證提醒</th></tr></thead>
-                        <tbody>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <div className="table-wrap">
+                        <table className="data-grid">
+                          <thead><tr><th style={{ width: 52 }}>採用</th><th style={{ width: 60 }}>代碼</th><th>表 2-4.8 空調節能技術</th><th className="num" style={{ width: 78 }}>α</th><th className="num" style={{ width: 96 }}>面積比 r</th><th>佐證提醒</th></tr></thead>
+                          <tbody>
+                            {rulesets.savingTechs.map((rule) => {
+                              const ex = activeScn.hvac.savingTechs.find((t) => t.code === rule.code);
+                              const en = Boolean(ex?.enabled), ratio = ex?.areaRatio ?? 1;
+                              const upsertTech = (patch: Partial<SavingTechSelection>) => setScn((s) => {
+                                const prev = s.hvac.savingTechs.find((t) => t.code === rule.code) || { code: rule.code, enabled: false, areaRatio: 1, controlSpecNote: '', evidenceImages: [] };
+                                return { ...s, hvac: { ...s.hvac, savingTechs: [...s.hvac.savingTechs.filter((t) => t.code !== rule.code), { ...prev, ...patch }] } };
+                              });
+                              return (
+                                <tr key={rule.code}>
+                                  <td style={{ textAlign: 'center' }}><input type="checkbox" checked={en} onChange={(e) => upsertTech({ enabled: e.target.checked, areaRatio: ratio })} /></td>
+                                  <td className="mono">{rule.code}</td><td style={{ fontWeight: en ? 600 : 400 }}>{rule.label}</td>
+                                  <td className="num">{rule.alpha.toFixed(2)}</td>
+                                  <td className="num"><input type="number" step="0.05" min={0} max={1} className="num" disabled={!en} value={ratio} onChange={(e) => upsertTech({ enabled: en, areaRatio: Math.min(1, Math.max(0, num(e.target.value))) })} /></td>
+                                  <td style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>{rule.evidenceHint}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {activeScn.hvac.savingTechs.some((t) => t.enabled) && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary)' }}>
+                            空調節能技術優惠計算申請表 — 系統簡圖／照片上傳與控制規範說明（匯出 Word 時自動嵌圖成 3 欄申請表）
+                          </div>
                           {rulesets.savingTechs.map((rule) => {
-                            const ex = activeScn.hvac.savingTechs.find((t) => t.code === rule.code);
-                            const en = Boolean(ex?.enabled), ratio = ex?.areaRatio ?? 1;
-                            const upsert = (nextEn: boolean, nextR: number) => setScn((s) => ({ ...s, hvac: { ...s.hvac, savingTechs: [...s.hvac.savingTechs.filter((t) => t.code !== rule.code), { code: rule.code, enabled: nextEn, areaRatio: nextR }] } }));
+                            const sel = activeScn.hvac.savingTechs.find((t) => t.code === rule.code && t.enabled);
+                            if (!sel) return null;
+                            const imgs = sel.evidenceImages || [];
+                            const patchTech = (patch: Partial<SavingTechSelection>) => setScn((s) => ({
+                              ...s,
+                              hvac: { ...s.hvac, savingTechs: s.hvac.savingTechs.map((t) => t.code === rule.code ? { ...t, ...patch } : t) },
+                            }));
+                            const onPickImages = async (fileList: FileList | null) => {
+                              if (!fileList || !fileList.length) return;
+                              const added: EvidenceImage[] = [];
+                              for (const f of Array.from(fileList)) {
+                                if (f.type.startsWith('image/')) added.push(await compressImageFile(f));
+                              }
+                              if (added.length) {
+                                patchTech({ evidenceImages: [...imgs, ...added] });
+                                notify(`已加入 ${added.length} 張「${rule.label}」佐證圖片（已自動壓縮以保持 Word 與存檔輕量）。`);
+                              }
+                            };
                             return (
-                              <tr key={rule.code}>
-                                <td style={{ textAlign: 'center' }}><input type="checkbox" checked={en} onChange={(e) => upsert(e.target.checked, ratio)} /></td>
-                                <td className="mono">{rule.code}</td><td style={{ fontWeight: en ? 600 : 400 }}>{rule.label}</td>
-                                <td className="num">{rule.alpha.toFixed(2)}</td>
-                                <td className="num"><input type="number" step="0.05" min={0} max={1} className="num" disabled={!en} value={ratio} onChange={(e) => upsert(en, Math.min(1, Math.max(0, num(e.target.value))))} /></td>
-                                <td style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>{rule.evidenceHint}</td>
-                              </tr>
+                              <div key={rule.code} style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: 12, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <strong style={{ fontSize: 13 }}>{rule.code} {rule.label}（α={rule.alpha.toFixed(2)} × r={sel.areaRatio.toFixed(2)} = {(rule.alpha * sel.areaRatio).toFixed(3)}）</strong>
+                                  <div style={{ display: 'flex', gap: 6 }}>
+                                    <button
+                                      type="button"
+                                      style={{ fontSize: 11.5, padding: '3px 8px' }}
+                                      onClick={() => patchTech({ controlSpecNote: SAVING_TECH_SPEC_TEMPLATES[rule.code] || rule.evidenceHint })}
+                                    >
+                                      <Sparkles size={12} />套用標準審查規範範本
+                                    </button>
+                                    <label style={{ fontSize: 11.5, padding: '3px 8px', border: '1px solid var(--color-border)', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--color-surface)' }}>
+                                      <ImagePlus size={12} />上傳簡圖／照片
+                                      <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={(e) => { onPickImages(e.target.files); e.target.value = ''; }} />
+                                    </label>
+                                  </div>
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  placeholder="請填寫控制規範說明（可點右上方「套用標準審查規範範本」快速帶入後微調）"
+                                  value={sel.controlSpecNote || ''}
+                                  onChange={(e) => patchTech({ controlSpecNote: e.target.value })}
+                                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-foreground)', fontSize: 12.5, resize: 'vertical' }}
+                                />
+                                {imgs.length > 0 && (
+                                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                    {imgs.map((img) => (
+                                      <div key={img.id} style={{ width: 168, border: '1px solid var(--color-border)', borderRadius: 6, padding: 6, background: 'var(--color-surface)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                        <img src={img.dataUrl} alt={img.caption || img.name} style={{ width: '100%', height: 96, objectFit: 'contain', background: '#fff', borderRadius: 4 }} />
+                                        <input
+                                          type="text"
+                                          value={img.caption}
+                                          placeholder="圖說"
+                                          onChange={(e) => patchTech({ evidenceImages: imgs.map((x) => x.id === img.id ? { ...x, caption: e.target.value } : x) })}
+                                          style={{ fontSize: 11, padding: '2px 4px' }}
+                                        />
+                                        <button type="button" className="btn-danger" style={{ fontSize: 11, padding: '2px 6px' }} onClick={() => patchTech({ evidenceImages: imgs.filter((x) => x.id !== img.id) })}>
+                                          <Trash2 size={11} />移除
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             );
                           })}
-                        </tbody>
-                      </table>
+                        </div>
+                      )}
                     </div>
                   )}
+                  {hvacTab === 'hsc' && (() => {
+                    const hl = activeScn.hvac.hourlyLoad || { enabled: false, peakHourLabel: '', peakLoadKw: 0, hourlyRows: [], notes: '' };
+                    const patchHl = (patch: Partial<typeof hl>) => setScn((s) => ({ ...s, hvac: { ...s.hvac, hourlyLoad: { ...(s.hvac.hourlyLoad || hl), ...patch } } }));
+                    const parseHourlyPaste = () => {
+                      const lines = hourlyPasteText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+                      const rows: HourlyLoadRow[] = [];
+                      for (const l of lines) {
+                        const cols = l.split(/[\t,]+/).map((x) => x.trim());
+                        if (cols.length >= 2) {
+                          const label = cols[0];
+                          const nums = cols.slice(1).map((x) => parseFloat(x.replace(/,/g, ''))).filter((x) => !Number.isNaN(x));
+                          if (!nums.length) continue;
+                          const sens = nums[0];
+                          const lat = nums.length >= 3 ? nums[1] : 0;
+                          const tot = nums.length >= 3 ? nums[2] : (nums.length === 2 ? (nums[1] >= nums[0] ? nums[1] : nums[0] + nums[1]) : nums[0]);
+                          rows.push({ hourLabel: label, sensibleKw: sens, latentKw: lat, totalKw: tot });
+                        }
+                      }
+                      if (!rows.length) { notify('未解析到有效逐時負荷列（格式：時刻 [Tab] 顯熱kW [Tab] 潛熱kW [Tab] 總負荷kW）。'); return; }
+                      const peak = rows.reduce((best, r) => (r.totalKw > best.totalKw ? r : best), rows[0]);
+                      setPrj((p) => ({
+                        ...p,
+                        meta: { ...p.meta, designCoolingLoadKw: Number(peak.totalKw.toFixed(2)) },
+                        scenarios: p.scenarios.map((s) => s.id === p.activeScenarioId ? { ...s, hvac: { ...s.hvac, hourlyLoad: { ...hl, enabled: true, hourlyRows: rows, peakHourLabel: peak.hourLabel, peakLoadKw: Number(peak.totalKw.toFixed(2)) } } } : s),
+                      }));
+                      notify(`已解析 ${rows.length} 筆逐時負荷，自動抓出尖峰時刻「${peak.hourLabel}」= ${peak.totalKw.toFixed(2)} kW 並同步至 HSC 設計負荷！`);
+                    };
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13 }}>
+                          <input type="checkbox" checked={hl.enabled} onChange={(e) => patchHl({ enabled: e.target.checked })} />
+                          附空調負荷計算資料（匯出空調計畫書第 6 章時自動填入查核表 1、2、3、5；未勾選則輸出空白查核表）
+                        </label>
+                        <div className="form-grid">
+                          <div className="field"><label>尖峰時刻（自動抓取或手填）</label><input type="text" placeholder="如 7月 14:00" value={hl.peakHourLabel} onChange={(e) => patchHl({ peakHourLabel: e.target.value })} /></div>
+                          <div className="field"><label>尖峰設計冷房負荷 (kW)</label><input type="number" step="0.1" value={hl.peakLoadKw} onChange={(e) => { const v = num(e.target.value); patchHl({ peakLoadKw: v }); setPrj((p) => ({ ...p, meta: { ...p.meta, designCoolingLoadKw: v } })); }} /></div>
+                          <div className="field" style={{ gridColumn: '1 / -1' }}><label>HSC 設計合理性備註</label><input type="text" placeholder="寫入查核表 5 技師簽認說明" value={hl.notes} onChange={(e) => patchHl({ notes: e.target.value })} /></div>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <label style={{ fontSize: 12.5, fontWeight: 600 }}>從 Excel 貼上逐時負荷表（每行：時刻 [Tab] 顯熱kW [Tab] 潛熱kW [Tab] 總負荷kW）</label>
+                          <textarea rows={4} placeholder={"09:00\t120.5\t35.2\t155.7\n14:00\t240.0\t62.5\t302.5"} value={hourlyPasteText} onChange={(e) => setHourlyPasteText(e.target.value)} style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--color-border)', fontFamily: 'monospace', fontSize: 12 }} />
+                          <div><button type="button" className="btn-primary" onClick={parseHourlyPaste}>解析逐時表並自動抓尖峰時刻</button></div>
+                        </div>
+                        {hl.hourlyRows.length > 0 && (
+                          <div className="table-wrap">
+                            <table className="data-grid">
+                              <thead><tr><th>時刻</th><th className="num">顯熱 (kW)</th><th className="num">潛熱 (kW)</th><th className="num">總負荷 (kW)</th></tr></thead>
+                              <tbody>
+                                {hl.hourlyRows.map((r, i) => (
+                                  <tr key={i} style={r.hourLabel === hl.peakHourLabel ? { background: 'var(--status-warn-bg)', fontWeight: 700 } : undefined}>
+                                    <td>{r.hourLabel}{r.hourLabel === hl.peakHourLabel ? ' ★尖峰' : ''}</td>
+                                    <td className="num">{r.sensibleKw.toFixed(2)}</td>
+                                    <td className="num">{r.latentKw.toFixed(2)}</td>
+                                    <td className="num">{r.totalKw.toFixed(2)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -540,6 +842,7 @@ export default function App() {
                     ]}
                     onUpdateRow={(id, patch) => setScn((s) => ({ ...s, lighting: patchList(s.lighting, id, patch) }))}
                     onAddRow={() => setScn((s) => ({ ...s, lighting: [...s.lighting, { id: uid('lgt'), spaceId: project.spaces[0]?.id || '', spaceName: project.spaces[0]?.name || '', fixtureModel: 'LED 平板燈 32W', wattsPerUnit: 32, quantity: 10, controlFactor: 1, notes: '' }] }))}
+                    onDuplicateRow={(id) => setScn((s) => ({ ...s, lighting: dupItem(s.lighting, id, 'lgt') }))}
                     onDeleteRow={(id) => setScn((s) => ({ ...s, lighting: s.lighting.filter((x) => x.id !== id) }))}
                     onPasteRows={(ls) => { const add = ls.map((c) => ({ id: uid('lgt'), spaceId: '', spaceName: c[0] || '', fixtureModel: c[1] || '貼上燈具', wattsPerUnit: Math.max(0, num(c[2])), quantity: Math.max(0, parseInt(c[3] || '1', 10) || 1), controlFactor: Math.min(1, Math.max(0.5, num(c[4], 1))), notes: '' })); setScn((s) => ({ ...s, lighting: [...s.lighting, ...add] })); notify(`已貼上 ${add.length} 筆燈具。`); }}
                   />
@@ -586,7 +889,15 @@ export default function App() {
               )}
 
               {section === 'overview' && <OverviewDashboard project={project} scenario={activeScn} comparisons={comparisons} onInspectMetric={setProvModal} />}
-              {section === 'export' && <ExportView project={project} scenario={activeScn} onUpdateMeta={(patch) => setPrj((p) => ({ ...p, meta: { ...p.meta, ...patch } }))} onJumpToModule={(m) => setSection((m as NavSection) || 'spaces')} />}
+              {section === 'export' && (
+                <ExportView
+                  project={project}
+                  scenario={activeScn}
+                  onUpdateMeta={(patch) => setPrj((p) => ({ ...p, meta: { ...p.meta, ...patch } }))}
+                  onUpdateAppendixPhotos={(photos) => setPrj((p) => ({ ...p, appendixPhotos: photos }))}
+                  onJumpToModule={(m) => setSection((m as NavSection) || 'spaces')}
+                />
+              )}
 
               {section === 'catalog' && (
                 <div className="card">
@@ -605,6 +916,8 @@ export default function App() {
                     rowAction={(c) => <button type="button" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => applyCatalog(c)}>帶入方案</button>}
                   />
                 </div>
+              )}
+                </>
               )}
             </main>
 
@@ -659,6 +972,8 @@ export default function App() {
             {diags[0] && !diagOpen && <span style={{ color: 'var(--color-muted-foreground)' }}>{diags[0].message}</span>}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--color-muted-foreground)' }}>
+            <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleManualUpdateCheck(); }} title="檢查 GitHub Releases 是否有新版"><RefreshCw size={12} /> 檢查更新</button>
+            <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleOpenBugModal(); }} title="查看本機 crash.log 或匯出除錯包"><Bug size={12} /> 回報／除錯</button>
             <span className="mono" style={{ fontSize: 11.5 }}>v{activeScn.result?.engineVersion || '0.1.0'} · {activeScn.result?.inputHash || '—'}</span>
             {diagOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </div>
@@ -674,6 +989,127 @@ export default function App() {
           </div>
         )}
       </footer>
+
+      {showNewModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowNewModal(false)}>
+          <div className="modal-card" style={{ width: 'min(520px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title">選擇新專案起手範本</h3>
+              <button type="button" className="btn-ghost" onClick={() => setShowNewModal(false)}><X size={15} /></button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button type="button" style={{ textAlign: 'left', padding: 12, display: 'flex', flexDirection: 'column', gap: 3 }} onClick={() => handleCreateStarter('blank')}>
+                <strong>1. 完全空白專案</strong>
+                <span style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>僅保留 1 筆預設空間，適合從頭手動建立或直接匯入 Excel。</span>
+              </button>
+              <button type="button" style={{ textAlign: 'left', padding: 12, display: 'flex', flexDirection: 'column', gap: 3 }} onClick={() => handleCreateStarter('office_chiller')}>
+                <strong>2. 中央冰水辦公大樓範本</strong>
+                <span style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>內建大廳／標準辦公／免評估停車場、離心主機、AHU、冰水／冷卻泵與表 2-4.8 規範範本。</span>
+              </button>
+              <button type="button" style={{ textAlign: 'left', padding: 12, display: 'flex', flexDirection: 'column', gap: 3 }} onClick={() => handleCreateStarter('vrf_residential')}>
+                <strong>3. VRF 多聯式住宅／教學樓範本</strong>
+                <span style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>內建多組 VRF 冷媒管損表（含彎頭／分歧管／型錄管損係數）與一級分離式個別空調。</span>
+              </button>
+              {recentFiles.length > 0 && (
+                <div style={{ marginTop: 8, borderTop: '1px solid var(--color-border)', paddingTop: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}><Clock size={13} /> 最近開啟的專案（可直接拖放 .eewh.json 至視窗開檔）</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {recentFiles.map((rf) => (
+                      <button key={rf.filePath} type="button" style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12, display: 'flex', justifyContent: 'space-between', gap: 8 }} onClick={() => handleOpenRecent(rf.filePath)}>
+                        <span style={{ fontWeight: 600 }}>{rf.name}</span>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--color-muted-foreground)' }}>{rf.savedAt}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showDrawing && <DrawingImportModal onClose={() => setShowDrawing(false)} onApplyCandidates={handleApplyDrawingCandidates} />}
+
+      {showUpdateModal && updateInfo && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowUpdateModal(false)}>
+          <div className="modal-card" style={{ width: 'min(540px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title"><RefreshCw size={15} /> 版本更新檢查</h3>
+              <button type="button" className="btn-ghost" onClick={() => setShowUpdateModal(false)}><X size={15} /></button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {updateInfo.hasUpdate ? (
+                <>
+                  <div>目前版本：<strong>v{updateInfo.currentVersion}</strong> → 最新版本：<strong>{updateInfo.latestVersion}</strong></div>
+                  <div style={{ maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {updateInfo.releases.map((r) => (
+                      <div key={r.tag} style={{ padding: 8, borderRadius: 6, background: 'var(--surface-elevated)', fontSize: 12 }}>
+                        <strong>{r.name} ({r.tag})</strong>
+                        <div style={{ whiteSpace: 'pre-wrap', marginTop: 4, color: 'var(--color-muted-foreground)' }}>{r.body || '無更新說明'}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {updateInfo.releaseUrl && (
+                    <button type="button" className="btn-primary" onClick={() => window.eewhDesktop?.openExternal?.(updateInfo.releaseUrl!)}>前往下載最新版本</button>
+                  )}
+                </>
+              ) : (
+                <div style={{ fontSize: 13 }}>
+                  目前版本（<strong>v{updateInfo.currentVersion}</strong>）已是最新，或目前處於離線／私有倉庫環境。
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBugModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowBugModal(false)}>
+          <div className="modal-card" style={{ width: 'min(600px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title"><Bug size={15} /> 除錯紀錄與問題回報（100% 本機離線，絕不自動外傳）</h3>
+              <button type="button" className="btn-ghost" onClick={() => setShowBugModal(false)}><X size={15} /></button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>
+                本機錯誤紀錄檔路徑：<span className="mono">{crashLog?.path || '尚未產生錯誤紀錄'}</span>
+              </div>
+              <pre style={{ maxHeight: 200, overflow: 'auto', padding: 10, borderRadius: 6, background: 'var(--color-muted)', fontSize: 11.5, margin: 0 }}>
+                {crashLog?.content || '目前無任何錯誤或匯出異常紀錄。'}
+              </pre>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                <input type="checkbox" checked={bugIncludeProject} onChange={(e) => setBugIncludeProject(e.target.checked)} />
+                匯出除錯包時一併附加目前專案檔（預設不附加，保護業主隱私）
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(`EEWH-BERS Studio v${crashLog?.engineVersion || '0.1.0'}\n${crashLog?.content || 'No crash log'}`);
+                    notify('已複製錯誤紀錄至剪貼簿。');
+                  }}
+                >
+                  複製錯誤資訊
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const bundle = { exportedAt: new Date().toISOString(), engineVersion: crashLog?.engineVersion || '0.1.0', crashLog: crashLog?.content || '', ...(bugIncludeProject ? { project } : {}) };
+                    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = Object.assign(document.createElement('a'), { href: url, download: `eewh_debug_${Date.now()}.json` });
+                    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+                    notify('已匯出本機除錯包 (.json)。');
+                  }}
+                >
+                  匯出除錯包 (.json)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showExcel && <ExcelImportModal project={project} scenarioId={activeScn.id} onClose={() => setShowExcel(false)} onImported={(p, c, m) => { setProject(p); setComparisons(c); notify(m); }} />}
       {provModal && (

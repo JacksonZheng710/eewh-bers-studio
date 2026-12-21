@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardPaste, Inbox, Plus, Trash2 } from 'lucide-react';
+import { ClipboardPaste, Copy, Inbox, Plus, Trash2 } from 'lucide-react';
 
 export interface ColumnDef<T> {
   key: keyof T | string;
@@ -27,6 +27,7 @@ interface SchemaGridProps<T extends { id: string }> {
   onSelectRow?: (row: T) => void;
   onUpdateRow: (id: string, patch: Partial<T>) => void;
   onAddRow?: () => void;
+  onDuplicateRow?: (id: string) => void;
   onDeleteRow?: (id: string) => void;
   onPasteRows?: (colsList: string[][]) => void;
   rowAction?: (row: T) => React.ReactNode;
@@ -34,7 +35,7 @@ interface SchemaGridProps<T extends { id: string }> {
 
 export function SchemaGrid<T extends { id: string }>({
   title, rows, columns, selectedId, addLabel, pasteHint, extraToolbar,
-  onSelectRow, onUpdateRow, onAddRow, onDeleteRow, onPasteRows, rowAction,
+  onSelectRow, onUpdateRow, onAddRow, onDuplicateRow, onDeleteRow, onPasteRows, rowAction,
 }: SchemaGridProps<T>) {
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     if (!onPasteRows) return;
@@ -70,13 +71,13 @@ export function SchemaGrid<T extends { id: string }>({
                   {c.label}
                 </th>
               ))}
-              {(onDeleteRow || rowAction) && <th style={{ width: rowAction ? 100 : 42 }} />}
+              {(onDeleteRow || onDuplicateRow || rowAction) && <th style={{ width: rowAction ? 124 : onDuplicateRow ? 74 : 42 }} />}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={columns.length + ((onDeleteRow || rowAction) ? 1 : 0)} style={{ padding: 0, borderBottom: 'none' }}>
+                <td colSpan={columns.length + ((onDeleteRow || onDuplicateRow || rowAction) ? 1 : 0)} style={{ padding: 0, borderBottom: 'none' }}>
                   <div className="grid-empty">
                     <Inbox size={26} style={{ opacity: 0.45 }} />
                     <div className="grid-empty-title">目前尚無資料列</div>
@@ -140,13 +141,20 @@ export function SchemaGrid<T extends { id: string }>({
                     </td>
                   );
                 })}
-                {(onDeleteRow || rowAction) && (
+                {(onDeleteRow || onDuplicateRow || rowAction) && (
                   <td>
-                    {rowAction ? rowAction(row) : (
-                      <button type="button" className="btn-danger" aria-label="刪除列" onClick={(e) => { e.stopPropagation(); onDeleteRow?.(row.id); }}>
-                        <Trash2 size={14} />
-                      </button>
-                    )}
+                    <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                      {onDuplicateRow && (
+                        <button type="button" className="btn-ghost" style={{ padding: '4px 6px' }} title="複製此列" aria-label="複製此列" onClick={(e) => { e.stopPropagation(); onDuplicateRow(row.id); }}>
+                          <Copy size={13} />
+                        </button>
+                      )}
+                      {rowAction ? rowAction(row) : onDeleteRow ? (
+                        <button type="button" className="btn-danger" aria-label="刪除列" onClick={(e) => { e.stopPropagation(); onDeleteRow(row.id); }}>
+                          <Trash2 size={14} />
+                        </button>
+                      ) : null}
+                    </div>
                   </td>
                 )}
               </tr>

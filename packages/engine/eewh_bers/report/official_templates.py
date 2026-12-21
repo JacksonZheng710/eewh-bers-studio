@@ -10,12 +10,17 @@ Supports 4 official government/TABC submission formats + custom blank master tem
 
 from __future__ import annotations
 
+import base64
 from datetime import date
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Inches, Pt
 import openpyxl
 from openpyxl.cell.cell import MergedCell
 
@@ -340,6 +345,210 @@ def _set_docx_cell_text(cell: Any, text: str) -> None:
             r.text = ""
 
 
+def _decode_data_url_image(data_url: str) -> BytesIO | None:
+    """Safely decode a base64 image data URL (`data:image/png;base64,...`) into BytesIO."""
+    if not data_url or "," not in data_url:
+        return None
+    try:
+        header, b64 = data_url.split(",", 1)
+        if not header.startswith("data:image/"):
+            return None
+        raw = base64.b64decode(b64)
+        if len(raw) < 32:
+            return None
+        return BytesIO(raw)
+    except Exception:
+        return None
+
+
+def _style_biaukai_run(run: Any, size_pt: float = 11.0, bold: bool = False) -> None:
+    run.font.name = "Times New Roman"
+    run.font.size = Pt(size_pt)
+    run.bold = bold
+    rpr = run._r.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    rfonts.set(qn("w:eastAsia"), "標楷體")
+    rfonts.set(qn("w:ascii"), "Times New Roman")
+    rfonts.set(qn("w:hAnsi"), "Times New Roman")
+
+
+def _set_table_borders_black(table: Any) -> None:
+    tbl_pr = table._tbl.tblPr
+    borders = parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        '<w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
+        '<w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
+        '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
+        '<w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
+        '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        '</w:tblBorders>'
+    )
+    tbl_pr.append(borders)
+
+
+def _append_saving_tech_evidence_table(doc: Any, scn: Scenario) -> None:
+    """Append official 3-column 空調節能技術優惠計算申請表 with embedded system diagrams & control specs."""
+    rule_map = {r.code: r for r in SAVING_TECH_RULES}
+    active = [
+        t for t in scn.hvac.savingTechs
+        if t.enabled and (t.evidenceImages or (t.controlSpecNote and t.controlSpecNote.strip()))
+    ]
+    if not active:
+        return
+    doc.add_page_break()
+    h = doc.add_paragraph()
+    h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _style_biaukai_run(h.add_run("空調節能技術優惠計算申請表（系統簡圖與控制規範佐證）"), size_pt=14, bold=True)
+
+    tbl = doc.add_table(rows=1, cols=3)
+    _set_table_borders_black(tbl)
+    col_widths = [Inches(1.5), Inches(2.7), Inches(2.3)]
+    headers = ["節能技術項目與效率值", "空調節能技術系統簡圖／現場照片", "控制規範說明與優惠計算"]
+    for i, text in enumerate(headers):
+        cell = tbl.rows[0].cells[i]
+        cell.width = col_widths[i]
+        p = cell.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _style_biaukai_run(p.add_run(text), size_pt=10.5, bold=True)
+
+    for sel in active:
+        rule = rule_map.get(sel.code)
+        label = rule.label if rule else sel.code
+        alpha = sel.customAlpha if sel.customAlpha is not None else (rule.alpha if rule else 0.0)
+        row_cells = tbl.add_row().cells
+        for i, cw in enumerate(col_widths):
+            row_cells[i].width = cw
+
+        # Col 0: Item & alpha
+        p0 = row_cells[0].paragraphs[0]
+        _style_biaukai_run(p0.add_run(f"{label}\n"), size_pt=10.5, bold=True)
+        _style_biaukai_run(p0.add_run(f"代碼：{sel.code}\nα = {alpha:.2f}\n採用率 r = {sel.areaRatio:.2f}\n優惠 α×r = {alpha * sel.areaRatio:.3f}"), size_pt=10)
+
+        # Col 1: Embedded images (auto-fitted to 2.45 in width)
+        p1 = row_cells[1].paragraphs[0]
+        p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        added_img = False
+        for img in sel.evidenceImages:
+            bio = _decode_data_url_image(img.dataUrl)
+            if bio is not None:
+                try:
+                    run = p1.add_run()
+                    run.add_picture(bio, width=Inches(2.45))
+                    if img.caption or img.name:
+                        cp = row_cells[1].add_paragraph()
+                        cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        _style_biaukai_run(cp.add_run(img.caption or img.name), size_pt=9)
+                    added_img = True
+                except Exception:
+                    pass
+        if not added_img:
+            _style_biaukai_run(p1.add_run("（請補附對應系統簡圖或現場佐證照片）"), size_pt=9.5)
+
+        # Col 2: Control spec note + formula
+        p2 = row_cells[2].paragraphs[0]
+        spec_txt = (sel.controlSpecNote or "").strip() or (rule.evidence_hint if rule else "詳設計圖說與控制規範。")
+        _style_biaukai_run(p2.add_run(f"{spec_txt}\n\n故本項節能優惠：\nα × r = {alpha:.2f} × {sel.areaRatio:.2f} = {alpha * sel.areaRatio:.3f}"), size_pt=10)
+
+
+def _append_hsc_chapter6_tables(doc: Any, prj: Project, scn: Scenario) -> None:
+    """Append Chapter 6 HSC & Cooling Load Check Tables (表 1、表 2、表 3、表 5)."""
+    res = scn.result
+    assert res is not None
+    hl = scn.hvac.hourlyLoad
+    m = prj.meta
+    c_area, vrf_area, ind_area, design_kw = _system_areas(prj, scn)
+    peak_kw = hl.peakLoadKw if (hl.enabled and hl.peakLoadKw > 0) else design_kw
+    inst_kw = round(res.totalChillerUsrt * 3.517, 2)
+    hsc_val = round(inst_kw / peak_kw, 3) if peak_kw > 0 else res.hscRatio
+
+    doc.add_page_break()
+    h = doc.add_paragraph()
+    h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _style_biaukai_run(h.add_run("6. 主機容量合理性 HSC 與空調負荷計算查核表（表 1、表 2、表 3、表 5）"), size_pt=14, bold=True)
+
+    # 表 1: 基本負荷參數查核表
+    p1 = doc.add_paragraph()
+    _style_biaukai_run(p1.add_run("查核表 1：空調負荷計算基本條件與尖峰時刻摘要"), size_pt=11.5, bold=True)
+    t1 = doc.add_table(rows=5, cols=4)
+    _set_table_borders_black(t1)
+    rows1 = [
+        ["查核項目", "設計值／檢核值", "查核項目", "設計值／檢核值"],
+        ["評估建築類別", f"{m.eewhCategory}（{m.hscBuildingClass}）", "空調總服務面積 AFc", f"{round(c_area + vrf_area + ind_area, 2):,.2f} m²"],
+        ["逐時負荷尖峰時刻", hl.peakHourLabel if (hl.enabled and hl.peakHourLabel) else "（未附逐時表，待補填）", "尖峰設計冷房負荷 Q_peak", f"{peak_kw:,.2f} kW" if peak_kw > 0 else "（待補填）"],
+        ["主機總裝設冷凍能力", f"{res.totalChillerUsrt:,.2f} USRT（{inst_kw:,.2f} kW）", "單位面積冷房負荷", f"{(peak_kw * 1000 / max(1.0, c_area + vrf_area + ind_area)):.1f} W/m²" if peak_kw > 0 else "（待補填）"],
+        ["主機容量合理性 HSC", f"{hsc_val:.3f}" if hsc_val is not None else "（待補填）", "法定 HSC 上限與判定", f"≤ {res.hscLimit:.2f}（{'合格' if (hsc_val is not None and hsc_val <= res.hscLimit) else ('偏高需說明' if hsc_val is not None else '待核')}）"],
+    ]
+    for ri, rdata in enumerate(rows1):
+        for ci, val in enumerate(rdata):
+            _style_biaukai_run(t1.rows[ri].cells[ci].paragraphs[0].add_run(val), size_pt=10, bold=(ri == 0 or ci in (0, 2)))
+
+    # 表 2 & 表 3: 逐時尖峰負荷摘要（或空白表格供填寫）
+    p2 = doc.add_paragraph()
+    _style_biaukai_run(p2.add_run("\n查核表 2 & 表 3：空調逐時冷房負荷摘要表（顯熱 / 潛熱 / 總負荷）"), size_pt=11.5, bold=True)
+    hl_rows = hl.hourlyRows[:12] if (hl.enabled and hl.hourlyRows) else []
+    t2 = doc.add_table(rows=1 + max(4, len(hl_rows)), cols=4)
+    _set_table_borders_black(t2)
+    for ci, hdr in enumerate(["時刻（Hour）", "顯熱負荷 (kW)", "潛熱負荷 (kW)", "總冷房負荷 (kW)"]):
+        _style_biaukai_run(t2.rows[0].cells[ci].paragraphs[0].add_run(hdr), size_pt=10, bold=True)
+    if hl_rows:
+        for idx, hr in enumerate(hl_rows, start=1):
+            is_peak = hr.hourLabel == hl.peakHourLabel and hl.peakHourLabel != ""
+            vals = [f"{hr.hourLabel}{' ★尖峰' if is_peak else ''}", f"{hr.sensibleKw:.2f}", f"{hr.latentKw:.2f}", f"{hr.totalKw:.2f}"]
+            for ci, val in enumerate(vals):
+                _style_biaukai_run(t2.rows[idx].cells[ci].paragraphs[0].add_run(val), size_pt=10, bold=is_peak)
+    else:
+        for idx in range(1, 5):
+            for ci in range(4):
+                _style_biaukai_run(t2.rows[idx].cells[ci].paragraphs[0].add_run(""), size_pt=10)
+
+    # 表 5: HSC 合理性總結簽認表
+    p5 = doc.add_paragraph()
+    _style_biaukai_run(p5.add_run("\n查核表 5：主機容量設計合理性（HSC）技師檢核簽認"), size_pt=11.5, bold=True)
+    t5 = doc.add_table(rows=3, cols=2)
+    _set_table_borders_black(t5)
+    _style_biaukai_run(t5.rows[0].cells[0].paragraphs[0].add_run("檢核公式與代入結果"), size_pt=10, bold=True)
+    _style_biaukai_run(t5.rows[0].cells[1].paragraphs[0].add_run(f"HSC = 裝設總能力 ({inst_kw:,.2f} kW) ÷ 設計尖峰負荷 ({peak_kw:,.2f} kW) = {hsc_val if hsc_val is not None else '-'}"), size_pt=10)
+    _style_biaukai_run(t5.rows[1].cells[0].paragraphs[0].add_run("設計說明／備註"), size_pt=10, bold=True)
+    _style_biaukai_run(t5.rows[1].cells[1].paragraphs[0].add_run(hl.notes or "符合綠建築評估手冊主機容量合理性規定。"), size_pt=10)
+    _style_biaukai_run(t5.rows[2].cells[0].paragraphs[0].add_run("冷凍空調技師簽章"), size_pt=10, bold=True)
+    _style_biaukai_run(t5.rows[2].cells[1].paragraphs[0].add_run(f"{m.assessor or '＿＿＿＿＿＿＿＿'}　　簽章：＿＿＿＿＿＿"), size_pt=10)
+
+
+def _append_appendix_photos_section(doc: Any, prj: Project) -> None:
+    """Append clean 2-photos-per-page appendix for equipment nameplates, site photos, and floor plans."""
+    photos = [p for p in getattr(prj, "appendixPhotos", []) if _decode_data_url_image(p.dataUrl) is not None]
+    if not photos:
+        return
+    for page_start in range(0, len(photos), 2):
+        doc.add_page_break()
+        h = doc.add_paragraph()
+        h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        page_idx = page_start // 2 + 1
+        _style_biaukai_run(h.add_run(f"附錄、現場查驗與設備銘牌佐證照片（第 {page_idx} 頁）"), size_pt=14, bold=True)
+        tbl = doc.add_table(rows=0, cols=1)
+        _set_table_borders_black(tbl)
+        for idx_in_page, ph in enumerate(photos[page_start : page_start + 2]):
+            num = page_start + idx_in_page + 1
+            bio = _decode_data_url_image(ph.dataUrl)
+            if bio is None:
+                continue
+            cell = tbl.add_row().cells[0]
+            cell.width = Inches(6.4)
+            p_img = cell.paragraphs[0]
+            p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            try:
+                p_img.add_run().add_picture(bio, width=Inches(4.6))
+            except Exception:
+                _style_biaukai_run(p_img.add_run("（圖片格式無法解析）"), size_pt=10)
+            p_cap = cell.add_paragraph()
+            p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            _style_biaukai_run(p_cap.add_run(f"照片 {num}：{ph.caption or ph.name or '現場查驗照片'}"), size_pt=10.5, bold=True)
+
+
 def fill_tabc_eberse_master_docx(project: Project, scenario_id: str | None = None) -> bytes | None:
     """True In-Place Official Master Filling for TABC E-BERSe 2024 評定申請書 (.docx).
 
@@ -428,8 +637,15 @@ def fill_tabc_eberse_master_docx(project: Project, scenario_id: str | None = Non
     _set_docx_cell_text(t1.rows[5].cells[2], m.assessor or "")
     _set_docx_cell_text(t1.rows[10].cells[2], m.projectName)
     _set_docx_cell_text(t1.rows[11].cells[2], m.city or "")
+    if getattr(m, "landLotNo", ""):
+        _set_docx_cell_text(t1.rows[12].cells[2], m.landLotNo)
     _set_docx_cell_text(t1.rows[13].cells[2], m.address or "")
+    if getattr(m, "doorplateNo", ""):
+        _set_docx_cell_text(t1.rows[14].cells[2], m.doorplateNo)
     _set_docx_cell_text(t1.rows[15].cells[2], m.buildingSummary or "")
+    permit_txt = getattr(m, "buildingPermitNo", "") or getattr(m, "usagePermitNo", "")
+    if permit_txt:
+        _set_docx_cell_text(t1.rows[16].cells[2], permit_txt)
     _set_docx_cell_text(t1.rows[23].cells[3], f"{res.totalFloorAreaM2:.2f}")
     # A-1 grade checkboxes (r33: 1..7, r34: 1+)
     grade_cols_a1 = [("1", 2), ("2", 4), ("3", 7), ("4", 10), ("5", 14), ("6", 16), ("7", 19)]
@@ -521,6 +737,8 @@ def fill_tabc_eberse_master_docx(project: Project, scenario_id: str | None = Non
         _set_docx_cell_text(t8.rows[10].cells[2], m.assessor or "")
     if len(doc.tables) > 17:
         _set_docx_cell_text(doc.tables[17].rows[0].cells[1], f"{res.grade} 等級")
+
+    _append_appendix_photos_section(doc, prj)
 
     buf = BytesIO()
     doc.save(buf)
@@ -673,6 +891,8 @@ def fill_eewh_bc_application_docx(project: Project, scenario_id: str | None = No
         _set_docx_cell_text(t10.rows[5].cells[2], m.address or "")
         _set_docx_cell_text(t10.rows[10].cells[2], m.assessor or "")
 
+    _append_appendix_photos_section(doc, prj)
+
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -756,6 +976,10 @@ def fill_eewh_hvac_plan_docx(project: Project, scenario_id: str | None = None) -
             f"系統得分 RS42（{m.eewhCategory}）= {res.rs42ByEac:.3f} / {res.rs42Max:.1f} 分"
             f"（分系統加權 {res.rs42Weighted:.3f} 分）",
         )
+
+    _append_saving_tech_evidence_table(doc, scn)
+    _append_hsc_chapter6_tables(doc, prj, scn)
+    _append_appendix_photos_section(doc, prj)
 
     buf = BytesIO()
     doc.save(buf)

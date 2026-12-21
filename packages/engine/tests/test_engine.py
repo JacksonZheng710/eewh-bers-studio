@@ -509,11 +509,91 @@ class EngineRegressionTests(unittest.TestCase):
         # 5. EEWH 空調系統節能計算書 (空調計畫書原版母版)
         plan_bytes = build_docx_bytes(prj, scn.id, template_profile="eewh_hvac_plan_official")
         doc_plan = Document(BytesIO(plan_bytes))
-        self.assertEqual(len(doc_plan.tables), 4)
+        self.assertGreaterEqual(len(doc_plan.tables), 7)
         self.assertEqual(doc_plan.tables[0].rows[1].cells[1].text.strip(), prj.meta.projectName)
         self.assertIn(f"{res.eacFinal:.3f}", doc_plan.tables[2].rows[21].cells[1].text)
         plan_txt = "\n".join(c.text for t in doc_plan.tables for row in t.rows for c in row.cells)
         self.assertNotIn("{{", plan_txt)
+
+    def test_saving_tech_evidence_images_and_appendix_photos_in_docx(self) -> None:
+        """Verify Table 2-4.8 evidence images, control specs, and appendix photos embed cleanly into Word."""
+        import base64
+        import zipfile
+        from docx import Document
+        from eewh_bers.models import EvidenceImage
+
+        # Tiny valid 1x1 PNG
+        png_1x1 = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        )
+        data_url = "data:image/png;base64," + base64.b64encode(png_1x1).decode("ascii")
+
+        prj = calculate_all_scenarios(create_demo_project())
+        scn = prj.scenarios[1]
+        scn.hvac.savingTechs[0].enabled = True
+        scn.hvac.savingTechs[0].controlSpecNote = "測試控制規範：變頻 PID 壓差控制。"
+        scn.hvac.savingTechs[0].evidenceImages = [EvidenceImage(name="vav.png", caption="VAV 系統簡圖", dataUrl=data_url)]
+        prj.appendixPhotos = [EvidenceImage(name="chiller_plate.png", caption="冰水主機銘牌照片", dataUrl=data_url)]
+
+        raw = build_docx_bytes(prj, scn.id, template_profile="eewh_hvac_plan_official")
+        with zipfile.ZipFile(BytesIO(raw)) as zf:
+            media = [n for n in zf.namelist() if n.startswith("word/media/")]
+        self.assertGreaterEqual(len(media), 1)
+        doc = Document(BytesIO(raw))
+        full_txt = "\n".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+        self.assertIn("測試控制規範：變頻 PID 壓差控制。", full_txt)
+        self.assertIn("VAV 系統簡圖", full_txt)
+        self.assertIn("冰水主機銘牌照片", full_txt)
+
+    def test_review_mode_drawing_reader_and_hsc_chapter6(self) -> None:
+        """Verify Review Mode audit + Excel export, offline DXF drawing reader, and HSC Chapter 6 tables."""
+        import openpyxl
+        from docx import Document
+        from eewh_bers.io.drawing_import import inspect_drawing_bytes
+        from eewh_bers.models import AuditClaim, HourlyLoadConfig, HourlyLoadRow
+        from eewh_bers.review import export_review_opinion_xlsx, run_review_audit
+
+        prj = calculate_all_scenarios(create_demo_project())
+        scn = prj.scenarios[1]
+        res = scn.result
+        assert res is not None
+
+        # 1. Review Mode audit catches intentional mismatch & exports valid B&W Excel
+        claim = AuditClaim(claimedEac=round(res.eacFinal - 0.15, 3), claimedGrade="7", reviewerName="測試委員", customFindings=["請補附水泵曲線圖"])
+        audit = run_review_audit(prj, scn.id, claim)
+        self.assertGreaterEqual(audit["errorCount"], 2)
+        xl_bytes = export_review_opinion_xlsx(prj, scn.id, claim)
+        wb = openpyxl.load_workbook(BytesIO(xl_bytes))
+        self.assertIn("審查意見表", wb.sheetnames)
+        wb.close()
+
+        # 2. Offline DXF parser extracts Chiller, AHU, VRF, Pump, Lighting cleanly
+        sample_dxf = "\n".join([
+            "0", "SECTION", "2", "ENTITIES",
+            "0", "TEXT", "8", "HVAC", "1", "CH-1 水冷離心冰水主機 120 USRT COP=6.1 70 kW 2台",
+            "0", "TEXT", "8", "HVAC", "1", "AHU-1 空調箱 240 CMM 420 Pa 3.7 kW 1台",
+            "0", "TEXT", "8", "HVAC", "1", "OU-1 VRF 45 kW CSPF=5.8 320 m2",
+            "0", "TEXT", "8", "LIGHT", "1", "LED平板燈 22 W 40盞",
+            "0", "ENDSEC", "0", "EOF",
+        ]).encode("utf-8")
+        drw = inspect_drawing_bytes(sample_dxf, "sample_hvac.dxf")
+        targets = {c["target"] for c in drw["candidates"]}
+        self.assertTrue({"chillers", "fans", "vrf", "lighting"}.issubset(targets))
+
+        # 3. HSC Chapter 6 tables in HVAC Plan Word
+        scn.hvac.hourlyLoad = HourlyLoadConfig(
+            enabled=True,
+            peakHourLabel="7月 14:00",
+            peakLoadKw=310.5,
+            hourlyRows=[HourlyLoadRow(hourLabel="7月 14:00", sensibleKw=245.0, latentKw=65.5, totalKw=310.5)],
+            notes="經逐時負荷計算，尖峰負荷 310.5 kW。",
+        )
+        raw_plan = build_docx_bytes(prj, scn.id, template_profile="eewh_hvac_plan_official")
+        doc = Document(BytesIO(raw_plan))
+        txt = "\n".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+        self.assertIn("查核表 1", txt)
+        self.assertIn("7月 14:00", txt)
+        self.assertIn("310.50", txt)
 
     def test_golden_eewh_2019_v3_bc_rs_gf_exact(self) -> None:
         """Anonymized golden regression locking EEWH-2019 (3rd ed., 2nd printing) V3 BC/RS/GF exact values."""

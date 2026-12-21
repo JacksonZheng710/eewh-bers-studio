@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 from pathlib import Path
 import re
+import tempfile
+import traceback
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -16,11 +19,24 @@ from eewh_bers import ENGINE_VERSION
 from eewh_bers.calc.bers import calculate_all_scenarios, compare_scenarios
 from eewh_bers.importers.excel_import import import_excel_sheet, inspect_excel_workbook
 from eewh_bers.importers.pasc_import import import_pasc_project_folder
+from eewh_bers.io.drawing_import import inspect_drawing_bytes
 from eewh_bers.io.project_store import create_demo_project, load_project_folder, save_project_folder
-from eewh_bers.models import Project
+from eewh_bers.models import AuditClaim, Project
 from eewh_bers.report.ooxml import build_docx_bytes, build_excel_bytes, export_docx_file, export_excel_file
 from eewh_bers.report.pdf_export import build_pdf_bytes, export_pdf_file
+from eewh_bers.review import export_review_opinion_xlsx, run_review_audit
 from eewh_bers.rulesets.registry import serialize_rulesets_payload
+
+CRASH_LOG_PATH = Path(tempfile.gettempdir()) / "eewh_bers_studio_crash.log"
+
+
+def _log_crash(context: str, exc: Exception) -> None:
+    try:
+        stamp = datetime.now().isoformat(timespec="seconds")
+        with CRASH_LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(f"\n[{stamp}] {context}: {exc}\n{traceback.format_exc()}\n")
+    except Exception:
+        pass
 
 app = FastAPI(title="EEWH-BERS Studio Engine", version=ENGINE_VERSION)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -93,6 +109,12 @@ class DownloadReq(BaseModel):
     scenarioId: str | None = None
     templateProfile: str | None = None
     customTemplatePath: str | None = None
+
+
+class ReviewReq(BaseModel):
+    project: Project
+    scenarioId: str | None = None
+    claim: AuditClaim = AuditClaim()
 
 
 @app.get("/health")
@@ -192,12 +214,50 @@ def post_export(req: ExportReq) -> dict[str, Any]:
 def post_export_download(fmt: str, req: DownloadReq) -> Response:
     if fmt not in _BUILDERS:
         raise HTTPException(status_code=400, detail=f"不支援的格式：{fmt}")
-    if fmt == "xlsx":
-        prof = req.templateProfile or ("eewh_2023_official" if req.project.assessmentMode == "eac_only" else "ebers_official")
-        raw = build_excel_bytes(req.project, req.scenarioId, template_profile=prof, custom_template_path=req.customTemplatePath)
-    elif fmt == "docx":
-        prof = req.templateProfile or ("hvac_appendix_official" if req.project.assessmentMode == "eac_only" else "ebers_application_official")
-        raw = build_docx_bytes(req.project, req.scenarioId, template_profile=prof, custom_template_path=req.customTemplatePath)
-    else:
-        raw = build_pdf_bytes(req.project, req.scenarioId)
-    return Response(content=raw, media_type=_MIME[fmt], headers={"Content-Disposition": f'attachment; filename="eewh_bers_report.{fmt}"'})
+    try:
+        if fmt == "xlsx":
+            prof = req.templateProfile or ("eewh_2023_official" if req.project.assessmentMode == "eac_only" else "ebers_official")
+            raw = build_excel_bytes(req.project, req.scenarioId, template_profile=prof, custom_template_path=req.customTemplatePath)
+        elif fmt == "docx":
+            prof = req.templateProfile or ("hvac_appendix_official" if req.project.assessmentMode == "eac_only" else "ebers_application_official")
+            raw = build_docx_bytes(req.project, req.scenarioId, template_profile=prof, custom_template_path=req.customTemplatePath)
+        else:
+            raw = build_pdf_bytes(req.project, req.scenarioId)
+        return Response(content=raw, media_type=_MIME[fmt], headers={"Content-Disposition": f'attachment; filename="eewh_bers_report.{fmt}"'})
+    except Exception as exc:
+        _log_crash(f"export_download_{fmt}", exc)
+        raise HTTPException(status_code=500, detail=f"匯出 {fmt.upper()} 失敗：{exc}（詳細紀錄已寫入 {CRASH_LOG_PATH}）") from exc
+
+
+@app.post("/import/drawing/inspect")
+def post_inspect_drawing(req: ExcelInspectReq) -> dict[str, Any]:
+    try:
+        return inspect_drawing_bytes(base64.b64decode(req.contentBase64), req.filename)
+    except Exception as exc:
+        _log_crash("inspect_drawing", exc)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/review/audit")
+def post_review_audit(req: ReviewReq) -> dict[str, Any]:
+    try:
+        return run_review_audit(req.project, req.scenarioId, req.claim)
+    except Exception as exc:
+        _log_crash("review_audit", exc)
+        raise HTTPException(status_code=400, detail=f"審查比對失敗：{exc}") from exc
+
+
+@app.post("/review/export-xlsx")
+def post_review_export_xlsx(req: ReviewReq) -> Response:
+    try:
+        raw = export_review_opinion_xlsx(req.project, req.scenarioId, req.claim)
+        return Response(content=raw, media_type=_MIME["xlsx"], headers={"Content-Disposition": 'attachment; filename="review_opinion.xlsx"'})
+    except Exception as exc:
+        _log_crash("review_export_xlsx", exc)
+        raise HTTPException(status_code=500, detail=f"匯出審查意見表失敗：{exc}") from exc
+
+
+@app.get("/diagnostics/crash-log")
+def get_crash_log() -> dict[str, Any]:
+    text = CRASH_LOG_PATH.read_text(encoding="utf-8", errors="ignore")[-8000:] if CRASH_LOG_PATH.exists() else ""
+    return {"path": str(CRASH_LOG_PATH), "content": text, "engineVersion": ENGINE_VERSION}

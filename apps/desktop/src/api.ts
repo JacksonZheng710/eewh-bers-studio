@@ -1,4 +1,4 @@
-import type { ExcelInspectResponse, Project, RulesetPayload, ScenarioComparison } from './types';
+import type { AuditClaim, DrawingInspectResponse, ExcelInspectResponse, Project, ReviewAuditResult, RulesetPayload, ScenarioComparison } from './types';
 
 const port = new URLSearchParams(window.location.search).get('enginePort') || '8788';
 export const ENGINE_BASE = `http://127.0.0.1:${port}`;
@@ -21,6 +21,23 @@ export const fetchDemoProject = () => req<CalcResp>('/project/demo', {});
 export const calculateProject = (project: Project) => req<CalcResp>('/project/calculate', project);
 export const importPascFolder = (folderDir: string) => req<CalcResp & { summary: Record<string, unknown> }>('/import/pasc', { folderDir });
 export const inspectExcelFile = (filename: string, contentBase64: string) => req<ExcelInspectResponse>('/import/excel/inspect', { filename, contentBase64 });
+export const inspectDrawingFile = (filename: string, contentBase64: string) => req<DrawingInspectResponse>('/import/drawing/inspect', { filename, contentBase64 });
+export const runReviewAudit = (project: Project, scenarioId: string, claim: AuditClaim) => req<ReviewAuditResult>('/review/audit', { project, scenarioId, claim });
+export const fetchCrashLog = () => req<{ path: string; content: string; engineVersion: string }>('/diagnostics/crash-log');
+
+export async function downloadReviewOpinionXlsx(project: Project, scenarioId: string, claim: AuditClaim): Promise<void> {
+  const res = await fetch(`${ENGINE_BASE}/review/export-xlsx`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project, scenarioId, claim }),
+  });
+  if (!res.ok) throw new Error(`匯出審查意見表失敗 (HTTP ${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: `${project.meta.projectName || 'EEWH_BERS'}_審查意見表.xlsx` });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 export const applyExcelImport = (payload: { project: Project; scenarioId: string; contentBase64: string; sheetName: string; target: string; headerRow: number; columnMap: Record<string, number>; mode: string }) =>
   req<CalcResp & { summary: { importedCount: number; skippedCount: number } }>('/import/excel/apply', payload);
 export interface ExportBundleItem {

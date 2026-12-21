@@ -44,6 +44,10 @@ class BuildingMeta(BaseModel):
     eewhCategory: EewhCategory = "BC"
     designCoolingLoadKw: float | None = Field(default=None, ge=0.0)
     hscBuildingClass: HscBuildingClass = "general"
+    landLotNo: str = ""
+    doorplateNo: str = ""
+    buildingPermitNo: str = ""
+    usagePermitNo: str = ""
 
 
 class SpaceItem(BaseModel):
@@ -141,11 +145,58 @@ class IndividualAcUnit(BaseModel):
     notes: str = ""
 
 
+class EvidenceImage(BaseModel):
+    id: str = Field(default_factory=lambda: _uid("img"))
+    name: str = ""
+    caption: str = ""
+    dataUrl: str = ""
+
+
 class SavingTechSelection(BaseModel):
     code: str
     enabled: bool = False
     areaRatio: float = Field(default=1.0, ge=0.0, le=1.0)
     customAlpha: float | None = None
+    controlSpecNote: str = ""
+    evidenceImages: list[EvidenceImage] = Field(default_factory=list)
+
+
+class HourlyLoadRow(BaseModel):
+    hourLabel: str = ""
+    sensibleKw: float = Field(default=0.0, ge=0.0)
+    latentKw: float = Field(default=0.0, ge=0.0)
+    totalKw: float = Field(default=0.0, ge=0.0)
+
+
+class HourlyLoadConfig(BaseModel):
+    enabled: bool = False
+    peakHourLabel: str = ""
+    peakLoadKw: float = Field(default=0.0, ge=0.0)
+    hourlyRows: list[HourlyLoadRow] = Field(default_factory=list)
+    notes: str = ""
+
+
+class AuditClaim(BaseModel):
+    claimedEac: float | None = None
+    claimedRs42: float | None = None
+    claimedEl: float | None = None
+    claimedScore: float | None = None
+    claimedGrade: str = ""
+    claimedHsc: float | None = None
+    reviewerName: str = ""
+    reviewRound: str = "初審"
+    customFindings: list[str] = Field(default_factory=list)
+
+
+class ReviewFinding(BaseModel):
+    index: int
+    category: str
+    severity: Literal["error", "warning", "ok"]
+    item: str
+    claimed: str
+    calculated: str
+    delta: str
+    comment: str
 
 
 class HvacConfig(BaseModel):
@@ -159,6 +210,7 @@ class HvacConfig(BaseModel):
     vrfSystems: list[VrfSystem] = Field(default_factory=list)
     individualUnits: list[IndividualAcUnit] = Field(default_factory=list)
     savingTechs: list[SavingTechSelection] = Field(default_factory=list)
+    hourlyLoad: HourlyLoadConfig = Field(default_factory=HourlyLoadConfig)
 
 
 class LightingEntry(BaseModel):
@@ -324,4 +376,5 @@ class Project(BaseModel):
     scenarios: list[Scenario] = Field(default_factory=list)
     activeScenarioId: str = ""
     catalog: list[CatalogItem] = Field(default_factory=list)
+    appendixPhotos: list[EvidenceImage] = Field(default_factory=list)
     projectPath: str | None = None

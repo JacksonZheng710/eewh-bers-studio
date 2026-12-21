@@ -13,6 +13,7 @@ export interface BuildingMeta {
   weightA: number; weightB: number; weightC: number; es: number;
   elevatorEf: number; hotWaterHpcKw: number; ehwe: number;
   eewhCategory: EewhCategory; designCoolingLoadKw?: number | null; hscBuildingClass: HscBuildingClass;
+  landLotNo?: string; doorplateNo?: string; buildingPermitNo?: string; usagePermitNo?: string;
 }
 
 export interface SpaceItem {
@@ -52,11 +53,41 @@ export interface IndividualAcUnit {
   units: number; servedAreaM2: number; servedSpaceIds: string[]; notes: string;
 }
 
-export interface SavingTechSelection { code: string; enabled: boolean; areaRatio: number; customAlpha?: number | null; }
+export interface EvidenceImage {
+  id: string;
+  name: string;
+  caption: string;
+  dataUrl: string;
+}
+
+export interface SavingTechSelection {
+  code: string;
+  enabled: boolean;
+  areaRatio: number;
+  customAlpha?: number | null;
+  controlSpecNote?: string;
+  evidenceImages?: EvidenceImage[];
+}
+
+export interface HourlyLoadRow {
+  hourLabel: string;
+  sensibleKw: number;
+  latentKw: number;
+  totalKw: number;
+}
+
+export interface HourlyLoadConfig {
+  enabled: boolean;
+  peakHourLabel: string;
+  peakLoadKw: number;
+  hourlyRows: HourlyLoadRow[];
+  notes: string;
+}
 
 export interface HvacConfig {
   centralServedAreaM2: number; inacFactor: number; eewh2019TFactor?: number; eewh2019RsFactor?: number; chillers: ChillerUnit[]; fans: FanUnit[];
   pumps: PumpUnit[]; vrfSystems: VrfSystem[]; individualUnits: IndividualAcUnit[]; savingTechs: SavingTechSelection[];
+  hourlyLoad?: HourlyLoadConfig;
 }
 
 export interface LightingEntry {
@@ -109,7 +140,7 @@ export interface CatalogItem {
 export interface Project {
   schemaVersion: number; id: string; assessmentMode: AssessmentMode; rulesetId: RulesetId;
   meta: BuildingMeta; spaces: SpaceItem[]; scenarios: Scenario[]; activeScenarioId: string;
-  catalog: CatalogItem[]; projectPath?: string | null;
+  catalog: CatalogItem[]; appendixPhotos?: EvidenceImage[]; projectPath?: string | null;
 }
 
 export interface ScenarioComparison {
@@ -134,12 +165,74 @@ export interface ExcelInspectResponse {
   sheets: { sheetName: string; rowCount: number; headerRow: number; headers: string[]; suggestedTarget: string; suggestedMapping: Record<string, number>; previewRows: string[][] }[];
 }
 
+export interface AuditClaim {
+  claimedEac?: number | null;
+  claimedRs42?: number | null;
+  claimedEl?: number | null;
+  claimedScore?: number | null;
+  claimedGrade?: string;
+  claimedHsc?: number | null;
+  reviewerName?: string;
+  reviewRound?: string;
+  customFindings?: string[];
+}
+
+export interface ReviewFinding {
+  index: number;
+  category: string;
+  severity: 'error' | 'warning' | 'ok';
+  item: string;
+  claimed: string;
+  calculated: string;
+  delta: string;
+  comment: string;
+}
+
+export interface ReviewAuditResult {
+  verdict: string;
+  errorCount: number;
+  warningCount: number;
+  okCount: number;
+  missingFields: string[];
+  calculated: { eacFinal: number; rs42ByEac: number; elFinal: number; score: number; grade: string; gradeLabel: string; hscRatio?: number | null };
+  findings: ReviewFinding[];
+}
+
+export interface DrawingCandidate {
+  id: string;
+  location: string;
+  target: 'chillers' | 'vrf' | 'fans' | 'pumps' | 'lighting';
+  targetLabel: string;
+  rawText: string;
+  fields: Record<string, unknown>;
+}
+
+export interface DrawingInspectResponse {
+  filename: string;
+  format: string;
+  totalTextLines: number;
+  candidates: DrawingCandidate[];
+}
+
+export interface UpdateCheckResult {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl?: string;
+  offlineOrPrivate?: boolean;
+  releases: { tag: string; name: string; body: string; date: string }[];
+}
+
 declare global {
   interface Window {
     eewhDesktop?: {
       selectFolder: (title?: string) => Promise<string | null>;
       saveProjectFile?: (opts: { defaultName: string; content: string; currentPath?: string | null; saveAs?: boolean }) => Promise<{ filePath: string } | null>;
       openProjectFile?: () => Promise<{ filePath: string; content: string } | null>;
+      readProjectFileByPath?: (filePath: string) => Promise<{ filePath: string; content: string } | null>;
+      openFolderInExplorer?: (folderPath: string) => Promise<boolean>;
+      checkForUpdates?: () => Promise<UpdateCheckResult>;
+      openExternal?: (url: string) => Promise<void>;
     };
   }
 }

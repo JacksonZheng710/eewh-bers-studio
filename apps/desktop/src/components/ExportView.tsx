@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, FileText, FolderOpen } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Download, ExternalLink, FileSpreadsheet, FileText, FolderOpen, ImagePlus, Trash2, X } from 'lucide-react';
 import { downloadReportBlob, exportReportsToFolder, type ExportBundleItem } from '../api';
-import type { Project, Scenario } from '../types';
+import type { EvidenceImage, Project, Scenario } from '../types';
+import { compressImageFile } from '../utils/imageCompress';
 
 interface FormCatalogItem extends ExportBundleItem {
   category: 'eewh' | 'bers' | 'general';
@@ -107,8 +108,12 @@ function defaultSelection(mode: Project['assessmentMode']): Record<string, boole
 }
 
 export const ExportView: React.FC<{
-  project: Project; scenario: Scenario; onUpdateMeta: (p: Partial<Project['meta']>) => void; onJumpToModule: (m: string) => void;
-}> = ({ project, scenario, onUpdateMeta, onJumpToModule }) => {
+  project: Project;
+  scenario: Scenario;
+  onUpdateMeta: (p: Partial<Project['meta']>) => void;
+  onUpdateAppendixPhotos: (photos: EvidenceImage[]) => void;
+  onJumpToModule: (m: string) => void;
+}> = ({ project, scenario, onUpdateMeta, onUpdateAppendixPhotos, onJumpToModule }) => {
   const [selected, setSelected] = useState<Record<string, boolean>>(() => defaultSelection(project.assessmentMode));
   useEffect(() => {
     setSelected(defaultSelection(project.assessmentMode));
@@ -118,7 +123,34 @@ export const ExportView: React.FC<{
   const [customXlsxPath, setCustomXlsxPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [lastOutputDir, setLastOutputDir] = useState<string | null>(null);
+  const [showMissingModal, setShowMissingModal] = useState(false);
   const [files, setFiles] = useState<Record<string, string>>({});
+  const appendixPhotos = project.appendixPhotos || [];
+
+  const blankFieldDefs: { key: keyof Project['meta']; label: string; placeholder: string }[] = [
+    { key: 'applicationNo', label: '申請編號', placeholder: '如 114-BERS-001' },
+    { key: 'applicant', label: '申請單位（業主）', placeholder: '如 ○○市政府／○○建設' },
+    { key: 'assessor', label: '設計／簽證技師事務所', placeholder: '如 ○○冷凍空調技師事務所' },
+    { key: 'address', label: '建築物地址', placeholder: '完整縣市街道地址' },
+    { key: 'buildingSummary', label: '建築物概要（樓層構造）', placeholder: '如 地下1層、地上5層，RC造' },
+    { key: 'landLotNo', label: '地號', placeholder: '如 ○○段○○小段123地號' },
+    { key: 'doorplateNo', label: '建築物門牌', placeholder: '選填' },
+    { key: 'buildingPermitNo', label: '建照／使照字號', placeholder: '如 (113)建字第00123號' },
+  ];
+  const missingFields = blankFieldDefs.filter((f) => !String(project.meta[f.key] || '').trim());
+
+  const handleAddPhotos = async (fileList: FileList | null) => {
+    if (!fileList || !fileList.length) return;
+    const added: EvidenceImage[] = [];
+    for (const f of Array.from(fileList)) {
+      if (f.type.startsWith('image/')) added.push(await compressImageFile(f));
+    }
+    if (added.length) {
+      onUpdateAppendixPhotos([...appendixPhotos, ...added]);
+      setMsg(`已新增 ${added.length} 張附錄照片（匯出 Word 時自動排成 2 張／頁）。`);
+    }
+  };
   const errors = (scenario.result?.diagnostics || []).filter((d) => d.severity === 'error');
   const blocked = scenario.stale || !scenario.result || errors.length > 0;
 
@@ -137,8 +169,9 @@ export const ExportView: React.FC<{
     }
   };
 
-  const batch = async () => {
+  const runBatchExport = async () => {
     if (!pickedItems.length) return;
+    setShowMissingModal(false);
     setBusy(true); setMsg(null);
     try {
       if (window.eewhDesktop?.selectFolder) {
@@ -150,6 +183,7 @@ export const ExportView: React.FC<{
           bundleItems: pickedItems.map(({ id, format, profile, suffix }) => ({ id, format, profile, suffix })),
         });
         setFiles(r.files);
+        setLastOutputDir(r.outputDir);
         setMsg(`已一次輸出 ${pickedItems.length} 份表單至 ${r.outputDir}`);
       } else {
         for (const item of pickedItems) {
@@ -163,6 +197,15 @@ export const ExportView: React.FC<{
     } finally {
       setBusy(false);
     }
+  };
+
+  const batch = () => {
+    if (!pickedItems.length) return;
+    if (missingFields.length > 0) {
+      setShowMissingModal(true);
+      return;
+    }
+    runBatchExport();
   };
 
   const applyPreset = (preset: 'eewh' | 'bers' | 'all' | 'none') => {
@@ -234,6 +277,16 @@ export const ExportView: React.FC<{
             <Download size={15} />
             {busy ? '產生中…' : `一鍵輸出勾選表單（${pickedItems.length} 份）`}
           </button>
+          {missingFields.length > 0 && (
+            <button type="button" onClick={() => setShowMissingModal(true)} style={{ color: 'var(--status-warn-fg)', borderColor: 'var(--status-warn-fg)' }}>
+              <AlertTriangle size={14} />尚有 {missingFields.length} 欄待補填
+            </button>
+          )}
+          {lastOutputDir && window.eewhDesktop?.openFolderInExplorer && (
+            <button type="button" onClick={() => window.eewhDesktop?.openFolderInExplorer?.(lastOutputDir)}>
+              <ExternalLink size={14} />開啟輸出資料夾
+            </button>
+          )}
         </div>
         {msg && <div className="badge-ok" style={{ borderRadius: 6, padding: '6px 10px', marginTop: 8 }}>{msg}</div>}
         {Object.entries(files).map(([k, p]) => <div key={k} className="mono" style={{ fontSize: 11.5, marginTop: 4 }}>{k}: {p}</div>)}
@@ -243,8 +296,8 @@ export const ExportView: React.FC<{
         <div className="card">
           <h3 className="card-title">送審封面與簽證資訊</h3>
           <div className="form-grid">
-            {([['projectName', '案件名稱'], ['applicationNo', '申請編號'], ['applicant', '申請單位'], ['assessor', '評估人員／技師事務所'], ['revisionLabel', '版次標記']] as const).map(([k, lbl]) => (
-              <div className="field" key={k}><label>{lbl}</label><input type="text" value={project.meta[k]} onChange={(e) => onUpdateMeta({ [k]: e.target.value })} /></div>
+            {([['projectName', '案件名稱'], ['applicationNo', '申請編號'], ['applicant', '申請單位'], ['assessor', '評估人員／技師事務所'], ['landLotNo', '地號'], ['buildingPermitNo', '建照／使照字號'], ['revisionLabel', '版次標記']] as const).map(([k, lbl]) => (
+              <div className="field" key={k}><label>{lbl}</label><input type="text" value={String(project.meta[k] || '')} onChange={(e) => onUpdateMeta({ [k]: e.target.value })} /></div>
             ))}
             <div className="field"><label>自訂空白 Excel 母版路徑（選填）</label><input type="text" placeholder="留空使用內建官方原版母版" value={customXlsxPath} onChange={(e) => setCustomXlsxPath(e.target.value)} /></div>
             <div className="field"><label>自訂空白 Word 母版路徑（選填）</label><input type="text" placeholder="留空使用內建官方原版母版" value={customDocxPath} onChange={(e) => setCustomDocxPath(e.target.value)} /></div>
@@ -263,7 +316,75 @@ export const ExportView: React.FC<{
             <div className="badge-ok" style={{ padding: 10, borderRadius: 6 }}><CheckCircle2 size={16} />全部檢核通過，結果指紋最新，可自由勾選輸出！</div>
           )}
         </div>
+
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <h3 className="card-title" style={{ margin: 0 }}>附錄照片區（銘牌／現場照片，2 張/頁）</h3>
+            <label style={{ fontSize: 12, padding: '4px 9px', border: '1px solid var(--color-border)', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <ImagePlus size={13} />上傳照片
+              <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={(e) => { handleAddPhotos(e.target.files); e.target.value = ''; }} />
+            </label>
+          </div>
+          {appendixPhotos.length === 0 ? (
+            <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)', marginTop: 8 }}>
+              選填：可上傳冰水主機／VRF 銘牌、現場查驗照片或空調分區平面圖，匯出官方 Word 時會自動附掛於文末（每頁 2 張含框線與圖說）。
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: 8, marginTop: 10 }}>
+              {appendixPhotos.map((ph, idx) => (
+                <div key={ph.id} style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <img src={ph.dataUrl} alt={ph.caption || ph.name} style={{ width: '100%', height: 86, objectFit: 'contain', background: '#fff', borderRadius: 4 }} />
+                  <input
+                    type="text"
+                    value={ph.caption}
+                    placeholder={`照片 ${idx + 1} 圖說`}
+                    onChange={(e) => onUpdateAppendixPhotos(appendixPhotos.map((x) => x.id === ph.id ? { ...x, caption: e.target.value } : x))}
+                    style={{ fontSize: 11, padding: '2px 4px' }}
+                  />
+                  <button type="button" className="btn-danger" style={{ fontSize: 11, padding: '2px 6px' }} onClick={() => onUpdateAppendixPhotos(appendixPhotos.filter((x) => x.id !== ph.id))}>
+                    <Trash2 size={11} />移除
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+
+      {showMissingModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowMissingModal(false)}>
+          <div className="modal-card" style={{ width: 'min(620px, 95vw)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title"><AlertTriangle size={16} className="status-warn" /> 匯出前待填欄位快填（共 {missingFields.length} 項空白）</h3>
+              <button type="button" className="btn-ghost" onClick={() => setShowMissingModal(false)}><X size={15} /></button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--color-muted-foreground)' }}>
+                下列評定申請書常用欄位目前為空，可直接在此補齊並存入專案（或先略過直接匯出草稿）：
+              </div>
+              <div className="form-grid">
+                {missingFields.map((f) => (
+                  <div className="field" key={String(f.key)}>
+                    <label>{f.label}</label>
+                    <input
+                      type="text"
+                      placeholder={f.placeholder}
+                      value={String(project.meta[f.key] || '')}
+                      onChange={(e) => onUpdateMeta({ [f.key]: e.target.value })}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" onClick={() => setShowMissingModal(false)}>返回修改</button>
+                <button type="button" className="btn-primary" onClick={runBatchExport}>
+                  <Download size={14} /> 確認並立即匯出（{pickedItems.length} 份）
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
