@@ -1,6 +1,6 @@
 {
   "name": "eewh-bers-desktop",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "EEWH-BERS Studio Desktop Workbench (Electron + React + TypeScript)",
   "main": "electron/main.cjs",
