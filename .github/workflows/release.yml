@@ -7,6 +7,10 @@ on:
         description: "Optional build note (for internal testing)"
         required: false
         default: "Internal build"
+      target_tag:
+        description: "Optional existing release tag (e.g. v1.0.1) to attach built installers to"
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
@@ -27,7 +31,7 @@ jobs:
             pack_cmd: npm run pack:win
             artifact_name: EEWH-BERS-Studio-Windows
           - platform: macOS
-            os: macos-latest
+            os: macos-15
             pack_cmd: npm run pack:mac
             artifact_name: EEWH-BERS-Studio-macOS
 
@@ -76,21 +80,13 @@ jobs:
             apps/desktop/release/*.dmg
           if-no-files-found: error
 
-  publish-release:
-    name: Publish GitHub Release (on v* tag)
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Create GitHub Release
+      - name: Publish ${{ matrix.platform }} installer directly to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.target_tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.target_tag != '' && inputs.target_tag || github.ref_name }}
           generate_release_notes: true
           files: |
-            artifacts/EEWH-BERS-Studio-Windows/*
-            artifacts/EEWH-BERS-Studio-macOS/*
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.dmg
