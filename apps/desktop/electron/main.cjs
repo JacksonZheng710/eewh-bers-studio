@@ -235,10 +235,10 @@ ipcMain.handle('dialog:saveProjectFile', async (_evt, opts) => {
 
 ipcMain.handle('dialog:openProjectFile', async () => {
   const res = await dialog.showOpenDialog(mainWindow, {
-    title: '開啟 EEWH-BERS 專案檔',
+    title: '開啟 EEWH-BERS 專案檔（支援相容舊版 .eewh）',
     properties: ['openFile'],
     filters: [
-      { name: 'EEWH-BERS 專案檔 (*.eewh.json, *.json)', extensions: ['json'] },
+      { name: 'EEWH-BERS / 舊版專案檔 (*.eewh.json, *.eewh, *.json)', extensions: ['json', 'eewh'] },
       { name: '所有檔案', extensions: ['*'] },
     ],
   });

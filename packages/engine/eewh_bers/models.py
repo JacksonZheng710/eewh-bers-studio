@@ -393,6 +393,7 @@ class SuiteProjectState(BaseModel):
     activeMid: str = ""
     valuesByMid: dict[str, dict[str, Any]] = Field(default_factory=dict)
     declaredByMid: dict[str, dict[str, str]] = Field(default_factory=dict)
+    schemesByMid: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     projectInfo: dict[str, str] = Field(default_factory=dict)
 
 

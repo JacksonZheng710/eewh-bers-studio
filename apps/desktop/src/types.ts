@@ -155,11 +155,17 @@ export interface CatalogItem {
   cspf?: number | null; powerKw?: number | null; efficiencyTier?: number | null; watts?: number | null; efficacyLmW?: number | null; notes: string;
 }
 
+export interface SuiteSchemeItem {
+  name: string;
+  values: Record<string, unknown>;
+}
+
 export interface SuiteProjectState {
   activeEdition?: string | null;
   activeMid?: string;
   valuesByMid: Record<string, Record<string, unknown>>;
   declaredByMid: Record<string, Record<string, string>>;
+  schemesByMid?: Record<string, SuiteSchemeItem[]>;
   projectInfo: Record<string, string>;
 }
 
@@ -315,6 +321,7 @@ export interface SuiteMethodsPayload {
 export interface SuiteComputeResult {
   ok: boolean;
   error?: string;
+  errorFieldKey?: string | null;
   title?: string;
   summary?: { label: string; value: string }[];
   sections?: { title: string; headers: string[] | null; rows: string[][] }[];
@@ -323,6 +330,7 @@ export interface SuiteComputeResult {
   outputs?: Record<string, unknown>;
   sanityWarnings: string[];
   missingItems: { key: string; label: string; definite: boolean }[];
+  untouchedFields?: { key: string; label: string }[];
   declaredDiffs?: { item: string; declared: string; calculated: string }[];
   templateKey?: string | null;
   templateName?: string;
@@ -330,10 +338,65 @@ export interface SuiteComputeResult {
   extraName?: string;
 }
 
+export interface SuiteSchemeCompareResult {
+  mid: string;
+  methodName: string;
+  columns: string[];
+  summaryRows: { label: string; values: string[]; changed: boolean }[];
+  errors: string[];
+  diffRows: { key: string; label: string; values: string[] }[];
+  extraDiffCount: number;
+}
+
+export interface SuiteSourceRow {
+  group: string;
+  manualKey: string;
+  manual: string;
+  item: string;
+  value: string;
+  reference: string;
+  page: string;
+  pageNum: number | null;
+  pdfAvailable: boolean;
+  note: string;
+}
+
+export interface SuiteManualInfo {
+  key: string;
+  name: string;
+  relPath: string;
+  available: boolean;
+}
+
 export interface SuiteSourcesPayload {
   mid: string;
-  rows: { group: string; manual: string; item: string; value: string; reference: string; page: string; note: string }[];
+  manualRoot: string;
+  availableManualCount: number;
+  totalManualCount: number;
+  manuals: SuiteManualInfo[];
+  rows: SuiteSourceRow[];
+  allRows: SuiteSourceRow[];
   typoNotes: SuiteTypoNote[];
+}
+
+export interface SuiteExportCheckResult {
+  templateKey: string | null;
+  templateName: string;
+  missing: { key: string; label: string; hint: string }[];
+  untouchedFields: { key: string; label: string }[];
+  missingInputs: { key: string; label: string; definite: boolean }[];
+  sanityWarnings: string[];
+  undeclaredCount: number;
+}
+
+export interface SuiteLegacyImportResult {
+  project: Project;
+  importedMethods: number;
+  importedSchemes: number;
+  importedDeclared: number;
+  activeEdition: string | null;
+  activeMid: string;
+  summary: string;
 }
 
 export interface SuiteAssessmentParseResult {

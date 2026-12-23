@@ -48,7 +48,9 @@
 
 ### 4. 審查模式、評定書自動解析、條文勘誤與離線圖說讀取
 - **審查模式（Review Mode）**：一鍵匯入 **申請人 PDF／Word 評定書** 自動萃取主張值並逐項複算比對誤差，開啟法規自動化稽核並一鍵匯出 **審查意見表 Excel**。
-- **條文出處查詢 & 18 處官方格式勘誤表**：每套方法皆附完整手冊公式條文頁碼對照，以及官方原印格式勘誤說明。
+- **條文出處查詢、內建手冊 PDF 跳頁 & 18 處官方格式勘誤表**：每套方法皆附完整手冊公式條文頁碼對照與全部手冊檢索，指定本機官方手冊資料夾後點擊頁碼即可於軟體內直接開啟並跳至該頁（`#page=N`）。
+- **47 法命名方案並排 Diff 比較 & 雙工作台一鍵互通**：47 法任一方法皆可存多組方案並排比較（結果差異自動標紅、表格逐列 Diff），並可一鍵將多方案工作台（含 VRF 管損／表 2-4.8）或計算工具算出的 `EEV / EAC / EL` 直接灌入 47 法主表單。
+- **舊版 `.eewh` 專案檔無痛直開 & 當機自動復原**：直接開啟或拖曳舊版《日常節能綠建築軟體》專案檔即可自動轉入全部方法、方案與審查主張值；匯出前自動檢核空白專案欄位與未改預設值，點擊錯誤提示一鍵跳轉欄位。
 - **100% 純離線 PDF / DXF 圖說讀取（＋選配校內 AI 視覺補讀）**：預設純本機解析不外洩圖檔；遇複雜無文字層 PDF 時可由使用者主動啟用校內 AI 視覺補讀（含內建自簽憑證 `ai_root.crt` 驗證）。
 
 ### 5. 工程級工作流體驗
@@ -82,7 +84,7 @@
 ```powershell
 cd packages\engine
 pip install -e ".[dev]"
-python -m unittest tests.test_engine tests.test_suite_integration -v
+python -m unittest tests.test_engine tests.test_suite_integration tests.test_zero_gap_parity -v
 python -m eewh_bers
 ```
 
@@ -112,7 +114,7 @@ npm run pack:win   # Windows .exe + 免安裝 .zip
 npm run pack:mac   # macOS .dmg + .zip（需於 macOS 執行）
 ```
 
-> 本專案已設定 GitHub Actions（[.github/workflows/release.yml](./.github/workflows/release.yml)），推送 `v*` 標籤（如 `v1.0.1`）即自動於雲端建置 Windows 與 macOS 安裝檔並發布至 Releases。
+> 本專案已設定 GitHub Actions（[.github/workflows/release.yml](./.github/workflows/release.yml)），推送 `v*` 標籤（如 `v1.0.2`）即自動於雲端建置 Windows 與 macOS 安裝檔並發布至 Releases。
 
 ---
 

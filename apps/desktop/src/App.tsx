@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, Bug, ChevronDown, ChevronUp, Clock, ImagePlus, Info, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
-import { calculateProject, fetchCrashLog, fetchDemoProject, fetchFeedbackConfig, fetchRulesets, saveFeedbackConfig, submitFeedbackReport, type FeedbackConfig } from './api';
+import { calculateProject, fetchCrashLog, fetchDemoProject, fetchFeedbackConfig, fetchRulesets, importLegacySuiteProject, saveFeedbackConfig, submitFeedbackReport, type FeedbackConfig } from './api';
 import { DrawingImportModal } from './components/DrawingImportModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { ExportView } from './components/ExportView';
@@ -73,6 +73,7 @@ export default function App() {
   const [fbSending, setFbSending] = useState(false);
   const [showFbSettings, setShowFbSettings] = useState(false);
   const [hourlyPasteText, setHourlyPasteText] = useState('');
+  const [recoveredCrashBanner, setRecoveredCrashBanner] = useState(false);
 
   const recordRecent = (name: string, filePath: string | null) => {
     if (!filePath) return;
@@ -107,7 +108,14 @@ export default function App() {
         } catch { /* ignore corrupt autosave */ }
         if (saved) {
           const calc = await calculateProject(saved);
-          if (ok) { setRulesets(rs); setProject(calc.project); setComparisons(calc.comparisons); notify('已自動恢復上次未關閉的專案進度。'); }
+          const wasDirtyCrash = (() => { try { return localStorage.getItem('eewh_bers_dirty_v1') === '1'; } catch { return false; } })();
+          if (ok) {
+            setRulesets(rs);
+            setProject(calc.project);
+            setComparisons(calc.comparisons);
+            if (wasDirtyCrash) setRecoveredCrashBanner(true);
+            else notify('已自動恢復上次未關閉的專案進度。');
+          }
         } else {
           const demo = await fetchDemoProject();
           if (ok) { setRulesets(rs); setProject(demo.project); setComparisons(demo.comparisons); }
@@ -140,6 +148,7 @@ export default function App() {
   }, [project]);
 
   useEffect(() => {
+    try { localStorage.setItem('eewh_bers_dirty_v1', dirty ? '1' : '0'); } catch { /* ignore */ }
     const onUnload = (e: BeforeUnloadEvent) => {
       if (!dirty) return;
       e.preventDefault();
@@ -190,39 +199,58 @@ export default function App() {
     }
   };
 
-  const handleOpenProject = async () => {
-    if (dirty && !window.confirm('目前專案有尚未儲存的變更，確定要開啟其他專案檔嗎？')) return;
-    const loadFromText = async (text: string, filePath: string | null) => {
-      try {
-        const parsed = JSON.parse(text) as Project;
-        if (!parsed || !parsed.meta || !Array.isArray(parsed.scenarios) || parsed.scenarios.length === 0) {
-          throw new Error('檔案格式不符（非有效的 EEWH-BERS 專案檔）。');
-        }
-        const calc = await calculateProject(parsed);
+  const loadProjectFromRawText = async (text: string, filePath: string | null, sourceLabel = '開啟') => {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      // Seamless zero-button compatibility with legacy `.eewh` / `.json` format
+      if (parsed && typeof parsed === 'object' && 'methods' in parsed && !('scenarios' in parsed)) {
+        const res = await importLegacySuiteProject(parsed);
+        const calc = await calculateProject(res.project);
         setProject(calc.project);
         setComparisons(calc.comparisons);
-        setCurrentFilePath(filePath);
-        setDirty(false);
+        setCurrentFilePath(null);
+        setDirty(true);
         setUndoStack([]);
         setRedoStack([]);
         setDrawer(null);
-        recordRecent(calc.project.meta.projectName, filePath);
-        notify(`已開啟專案：${calc.project.meta.projectName}`);
-      } catch (e) {
-        notify(`開啟專案失敗：${e instanceof Error ? e.message : String(e)}`);
+        setRecoveredCrashBanner(false);
+        if (res.activeEdition) setSuiteEdition(res.activeEdition);
+        notify(res.summary);
+        return;
       }
-    };
+      const studioPrj = parsed as unknown as Project;
+      if (!studioPrj || !studioPrj.meta || !Array.isArray(studioPrj.scenarios) || studioPrj.scenarios.length === 0) {
+        throw new Error('檔案格式不符（非有效的 EEWH-BERS 或舊版 .eewh 專案檔）。');
+      }
+      const calc = await calculateProject(studioPrj);
+      setProject(calc.project);
+      setComparisons(calc.comparisons);
+      setCurrentFilePath(filePath);
+      setDirty(false);
+      setUndoStack([]);
+      setRedoStack([]);
+      setDrawer(null);
+      setRecoveredCrashBanner(false);
+      recordRecent(calc.project.meta.projectName, filePath);
+      notify(`已${sourceLabel}專案：${calc.project.meta.projectName}`);
+    } catch (e) {
+      notify(`${sourceLabel}專案失敗：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleOpenProject = async () => {
+    if (dirty && !window.confirm('目前專案有尚未儲存的變更，確定要開啟其他專案檔嗎？')) return;
     if (window.eewhDesktop?.openProjectFile) {
       const picked = await window.eewhDesktop.openProjectFile();
-      if (picked) await loadFromText(picked.content, picked.filePath);
+      if (picked) await loadProjectFromRawText(picked.content, picked.filePath, '開啟');
     } else {
       const inp = document.createElement('input');
       inp.type = 'file';
-      inp.accept = '.json,.eewh.json';
+      inp.accept = '.json,.eewh.json,.eewh';
       inp.onchange = async () => {
         const file = inp.files?.[0];
         if (!file) return;
-        await loadFromText(await file.text(), null);
+        await loadProjectFromRawText(await file.text(), null, '開啟');
       };
       inp.click();
     }
@@ -345,22 +373,10 @@ export default function App() {
   const handleWindowDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
-    if (file.name.toLowerCase().endsWith('.json')) {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.json') || lower.endsWith('.eewh')) {
       e.preventDefault();
-      try {
-        const parsed = JSON.parse(await file.text()) as Project;
-        if (!parsed?.meta || !Array.isArray(parsed.scenarios)) throw new Error('非有效的 .eewh.json 專案檔');
-        const calc = await calculateProject(parsed);
-        setProject(calc.project);
-        setComparisons(calc.comparisons);
-        setCurrentFilePath(null);
-        setDirty(false);
-        setUndoStack([]);
-        setRedoStack([]);
-        notify(`已透過拖放開啟專案：${calc.project.meta.projectName}`);
-      } catch (err) {
-        notify(`拖放開檔失敗：${err instanceof Error ? err.message : String(err)}`);
-      }
+      await loadProjectFromRawText(await file.text(), null, '透過拖放開啟');
     }
   };
 
@@ -563,8 +579,32 @@ export default function App() {
                 ))}
               </div>
 
+              {recoveredCrashBanner && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, background: 'var(--status-warn-bg)', color: 'var(--status-warn-fg)', border: '1px solid var(--status-warn-fg)', fontSize: 12.5 }}>
+                  <span><strong>已自動還原上次異常關閉前尚未存檔的專案進度</strong>（建議按 <code>Ctrl+S</code> 正式存檔）。</span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" style={{ fontSize: 12, padding: '3px 9px' }} onClick={() => setRecoveredCrashBanner(false)}>保留並繼續</button>
+                    <button type="button" style={{ fontSize: 12, padding: '3px 9px' }} onClick={async () => {
+                      setRecoveredCrashBanner(false);
+                      try { localStorage.removeItem(AUTOSAVE_KEY); localStorage.setItem('eewh_bers_dirty_v1', '0'); } catch { /* ignore */ }
+                      const demo = await fetchDemoProject();
+                      setProject(demo.project);
+                      setComparisons(demo.comparisons);
+                      setDirty(false);
+                      notify('已放棄自動復原進度並回到預設示範專案。');
+                    }}>放棄並載入範例</button>
+                  </div>
+                </div>
+              )}
+
               {suiteEdition ? (
-                <SuiteWorkbench project={project} selectedEdition={suiteEdition} onChangeSuiteState={updateSuiteState} onNotify={notify} />
+                <SuiteWorkbench
+                  project={project}
+                  selectedEdition={suiteEdition}
+                  activeScenarioResult={activeScn?.result || null}
+                  onChangeSuiteState={updateSuiteState}
+                  onNotify={notify}
+                />
               ) : reviewMode ? (
                 <ReviewModePanel project={project} scenario={activeScn} onNotify={notify} />
               ) : (
@@ -1224,7 +1264,7 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--color-muted-foreground)' }}>
             <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleManualUpdateCheck(); }} title="檢查 GitHub Releases 是否有新版"><RefreshCw size={12} /> 檢查更新</button>
             <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleOpenBugModal(); }} title="查看本機 crash.log 或匯出除錯包"><Bug size={12} /> 回報／除錯</button>
-            <span className="mono" style={{ fontSize: 11.5 }}>v{activeScn.result?.engineVersion || '1.0.1'} · {activeScn.result?.inputHash || '—'}</span>
+            <span className="mono" style={{ fontSize: 11.5 }}>v{activeScn.result?.engineVersion || '1.0.2'} · {activeScn.result?.inputHash || '—'}</span>
             {diagOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </div>
         </div>
@@ -1384,7 +1424,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard?.writeText(`EEWH-BERS Studio v${crashLog?.engineVersion || '1.0.1'}\n${fbDesc}\n${crashLog?.content || 'No crash log'}`);
+                      navigator.clipboard?.writeText(`EEWH-BERS Studio v${crashLog?.engineVersion || '1.0.2'}\n${fbDesc}\n${crashLog?.content || 'No crash log'}`);
                       notify('已複製錯誤紀錄至剪貼簿。');
                     }}
                   >
@@ -1393,7 +1433,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      const bundle = { exportedAt: new Date().toISOString(), engineVersion: crashLog?.engineVersion || '1.0.1', category: fbCategory, description: fbDesc, crashLog: crashLog?.content || '', ...(bugIncludeProject ? { project } : {}) };
+                      const bundle = { exportedAt: new Date().toISOString(), engineVersion: crashLog?.engineVersion || '1.0.2', category: fbCategory, description: fbDesc, crashLog: crashLog?.content || '', ...(bugIncludeProject ? { project } : {}) };
                       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
                       const url = URL.createObjectURL(blob);
                       const a = Object.assign(document.createElement('a'), { href: url, download: `eewh_debug_${Date.now()}.json` });

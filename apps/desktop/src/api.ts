@@ -1,6 +1,7 @@
 import type {
   AuditClaim, DrawingInspectResponse, ExcelInspectResponse, Project, ReviewAuditResult, RulesetPayload, ScenarioComparison,
-  SuiteAssessmentParseResult, SuiteComputeResult, SuiteDrawingParseResult, SuiteMethodsPayload, SuiteSourcesPayload,
+  SuiteAssessmentParseResult, SuiteComputeResult, SuiteDrawingParseResult, SuiteExportCheckResult, SuiteLegacyImportResult,
+  SuiteManualInfo, SuiteMethodsPayload, SuiteSchemeCompareResult, SuiteSchemeItem, SuiteSourcesPayload,
 } from './types';
 
 const port = new URLSearchParams(window.location.search).get('enginePort') || '8788';
@@ -103,8 +104,25 @@ export const computeSuiteMethod = (mid: string, values: Record<string, unknown>,
 export const reuseSuiteInputs = (srcMid: string, srcValues: Record<string, unknown>, dstMid: string) =>
   req<{ reusedCount: number; values: Record<string, unknown> }>('/suite/reuse', { srcMid, srcValues, dstMid });
 export const fetchSuiteSources = (mid: string) => req<SuiteSourcesPayload>(`/suite/sources?mid=${encodeURIComponent(mid)}`);
-export const checkSuiteExportBlanks = (mid: string, values: Record<string, unknown>, projectInfo: Record<string, string>, templateKey?: string | null) =>
-  req<{ templateKey: string | null; templateName: string; missing: { key: string; label: string; hint: string }[] }>('/suite/export-check', { mid, values, projectInfo, templateKey: templateKey || null });
+export const checkSuiteExportBlanks = (
+  mid: string,
+  values: Record<string, unknown>,
+  projectInfo: Record<string, string>,
+  templateKey?: string | null,
+  declared?: Record<string, string>,
+  reviewMode = false,
+) =>
+  req<SuiteExportCheckResult>('/suite/export-check', { mid, values, projectInfo, templateKey: templateKey || null, declared: declared || {}, reviewMode });
+export const compareSuiteSchemes = (mid: string, currentValues: Record<string, unknown>, schemes: SuiteSchemeItem[]) =>
+  req<SuiteSchemeCompareResult>('/suite/schemes/compare', { mid, currentValues, schemes });
+export const fetchManualConfig = () =>
+  req<{ manualRoot: string; availableManualCount: number; totalManualCount: number; manuals: SuiteManualInfo[] }>('/suite/manuals/config');
+export const saveManualConfig = (manualRoot: string) =>
+  req<{ manualRoot: string; availableManualCount: number; totalManualCount: number; manuals: SuiteManualInfo[] }>('/suite/manuals/config', { manualRoot });
+export const getManualPdfUrl = (manualKey: string, pageNum?: number | null) =>
+  `${ENGINE_BASE}/suite/manuals/pdf?key=${encodeURIComponent(manualKey)}${pageNum ? `#page=${pageNum}` : ''}`;
+export const importLegacySuiteProject = (payload: Record<string, unknown>) =>
+  req<SuiteLegacyImportResult>('/suite/import-legacy-project', { payload });
 export const parseSuiteAssessment = (filename: string, contentBase64: string) =>
   req<SuiteAssessmentParseResult>('/suite/assessment/parse', { filename, contentBase64 });
 export const parseSuiteDrawing = (payload: { filename: string; contentBase64: string; aiEnabled?: boolean; aiUrl?: string; aiKey?: string; aiModel?: string }) =>

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import copy
 import io
+import json
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -11,10 +14,11 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from eewh_bers.suite import ai_read, assessment, drawing, methods as M, sources
+from eewh_bers.io.project_store import create_demo_project
+from eewh_bers.suite import ai_read, assessment, drawing, methods as M, paths as suite_paths, sources
 from eewh_bers.suite.gui import docs, review_sheet, xlsx_book
 from eewh_bers.suite.methods.core import F, Method
 from eewh_bers.suite.methods.sanity import check as sanity_check, compare as declared_compare, missing as missing_data
@@ -159,6 +163,141 @@ def _template_display(key: str | None) -> str:
     return key
 
 
+def _manual_cfg_path() -> Path:
+    base = Path(os.environ.get("APPDATA") or Path.home()) / ".eewh_bers_studio"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "manual_config.json"
+
+
+def _load_manual_root() -> str:
+    env_dir = (os.environ.get("EEWH_MANUAL_ROOT") or "").strip()
+    if env_dir and Path(env_dir).is_dir():
+        return env_dir
+    cfg = _manual_cfg_path()
+    if cfg.exists():
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            saved = str(data.get("manualRoot") or "").strip()
+            if saved and Path(saved).is_dir():
+                return saved
+        except Exception:  # noqa: BLE001
+            pass
+    default_root = suite_paths.manual_root()
+    if default_root and default_root.is_dir():
+        return str(default_root)
+    return ""
+
+
+def _save_manual_root(folder: str) -> str:
+    cleaned = (folder or "").strip()
+    if cleaned and not Path(cleaned).is_dir():
+        raise HTTPException(400, f"手冊資料夾不存在：{cleaned}")
+    cfg = _manual_cfg_path()
+    cfg.write_text(json.dumps({"manualRoot": cleaned}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return cleaned
+
+
+def _resolve_manual_pdf(manual_key: str, root_str: str | None = None) -> Path | None:
+    if manual_key not in sources.MANUALS:
+        return None
+    root_s = _load_manual_root() if root_str is None else root_str
+    if not root_s:
+        return None
+    root = Path(root_s)
+    if not root.is_dir():
+        return None
+    rel = sources.MANUALS[manual_key][1]
+    cand1 = root / rel
+    if cand1.is_file():
+        return cand1
+    # Also allow selecting the "手冊" subfolder directly OR a flat folder containing the PDFs
+    rel_no_prefix = rel[3:] if rel.startswith("手冊/") else rel
+    cand2 = root / rel_no_prefix
+    if cand2.is_file():
+        return cand2
+    fname = Path(rel).name
+    cand3 = root / fname
+    if cand3.is_file():
+        return cand3
+    for hit in root.rglob(fname):
+        if hit.is_file():
+            return hit
+    return None
+
+
+def _is_field_visible(f: F, vals: dict[str, Any]) -> bool:
+    if not f.show:
+        return True
+    return all(vals.get(k) in allowed for k, allowed in f.show)
+
+
+def _guess_error_field_key(m: Method, vals: dict[str, Any], err_msg: str, miss: list[dict[str, Any]]) -> str | None:
+    for item in miss:
+        if item.get("definite") and item.get("key"):
+            return str(item["key"])
+    low = (err_msg or "").lower()
+    for f in m.fields:
+        if f.kind == "header" or not _is_field_visible(f, vals):
+            continue
+        if f.key.lower() in low or (f.label and f.label.split("（")[0].strip() in (err_msg or "")):
+            return f.key
+    if miss and miss[0].get("key"):
+        return str(miss[0]["key"])
+    for f in m.fields:
+        if f.kind in ("float", "int") and not f.optional and _is_field_visible(f, vals) and not vals.get(f.key):
+            return f.key
+    return None
+
+
+def _untouched_fields(m: Method, vals: dict[str, Any]) -> list[dict[str, str]]:
+    base = M.defaults(m.fields)
+    out: list[dict[str, str]] = []
+    for f in m.fields:
+        if f.kind in ("header", "bool", "choice") or f.optional or not _is_field_visible(f, vals):
+            continue
+        v = vals.get(f.key)
+        b = base.get(f.key)
+        if f.kind in ("float", "int") and v == b and (v is None or v == 0):
+            out.append({"key": f.key, "label": f.label})
+    return out
+
+
+def _fmt_diff_cell(x: Any) -> str:
+    if x is None or x == "":
+        return "空白"
+    if isinstance(x, bool):
+        return "是" if x else "否"
+    if isinstance(x, float):
+        return f"{x:.4f}".rstrip("0").rstrip(".") or "0"
+    return str(x)
+
+
+def _fmt_field_diff(f: F, x: Any, first: Any = None) -> str:
+    if f.kind == "table":
+        if first is None or x == first:
+            return f"{len(x or [])} 列"
+        names = {c.key: c.label.split("（")[0].split(" ")[0] for c in (f.options or [])}
+        a, b = list(first or []), list(x or [])
+        out: list[str] = []
+        for i in range(max(len(a), len(b))):
+            ra = a[i] if i < len(a) else None
+            rb = b[i] if i < len(b) else None
+            if ra == rb:
+                continue
+            tag = (rb or ra or {}).get("no") or (rb or ra or {}).get("room") or (rb or ra or {}).get("label") or f"第{i + 1}列"
+            if ra is None or rb is None:
+                out.append(f"{tag} {'新增' if ra is None else '刪除'}")
+                continue
+            for k, lab in names.items():
+                if ra.get(k) != rb.get(k):
+                    out.append(f"{tag} {lab} {_fmt_diff_cell(ra.get(k))}→{_fmt_diff_cell(rb.get(k))}")
+        more = f"…等 {len(out)} 處" if len(out) > 3 else ""
+        return "\n".join(out[:3]) + more
+    if x is None:
+        return "（預設）"
+    return _fmt_diff_cell(x)
+
+
 class SuiteComputeRequest(BaseModel):
     mid: str
     values: dict[str, Any] = Field(default_factory=dict)
@@ -177,6 +316,26 @@ class SuiteExportRequest(BaseModel):
     projectInfo: dict[str, Any] = Field(default_factory=dict)
     declared: dict[str, str] = Field(default_factory=dict)
     templateKey: str | None = None
+    reviewMode: bool = False
+
+
+class SuiteSchemeItem(BaseModel):
+    name: str
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class SuiteSchemeCompareRequest(BaseModel):
+    mid: str
+    currentValues: dict[str, Any] = Field(default_factory=dict)
+    schemes: list[SuiteSchemeItem] = Field(default_factory=list)
+
+
+class SuiteManualConfigRequest(BaseModel):
+    manualRoot: str = ""
+
+
+class SuiteLegacyImportRequest(BaseModel):
+    payload: dict[str, Any]
 
 
 class SuiteFileRequest(BaseModel):
@@ -223,21 +382,28 @@ def compute_suite_method(req: SuiteComputeRequest) -> dict[str, Any]:
     vals = _coerce_values(m, req.values)
     sanity_warnings = sanity_check(vals, m.fields)
     miss = [{"key": k, "label": lab, "definite": bool(d)} for k, lab, d in missing_data(vals, m.fields)]
+    untouched = _untouched_fields(m, vals)
     try:
         rep = m.compute(vals)
     except ValueError as exc:
+        err_str = str(exc)
         return {
             "ok": False,
-            "error": str(exc),
+            "error": err_str,
+            "errorFieldKey": _guess_error_field_key(m, vals, err_str, miss),
             "sanityWarnings": sanity_warnings,
             "missingItems": miss,
+            "untouchedFields": untouched,
         }
     except Exception as exc:  # noqa: BLE001
+        err_str = f"計算錯誤：{exc}"
         return {
             "ok": False,
-            "error": f"計算錯誤：{exc}",
+            "error": err_str,
+            "errorFieldKey": _guess_error_field_key(m, vals, err_str, miss),
             "sanityWarnings": sanity_warnings,
             "missingItems": miss,
+            "untouchedFields": untouched,
         }
 
     tkey = docs.template_for(m, rep)
@@ -273,11 +439,67 @@ def compute_suite_method(req: SuiteComputeRequest) -> dict[str, Any]:
         "outputs": {str(k): v for k, v in rep.outputs.items() if isinstance(v, (int, float, str, bool)) or v is None},
         "sanityWarnings": sanity_warnings,
         "missingItems": miss,
+        "untouchedFields": untouched,
         "declaredDiffs": diffs,
         "templateKey": tkey,
         "templateName": _template_display(tkey),
         "extraKey": ekey,
         "extraName": _template_display(ekey),
+    }
+
+
+@router.post("/schemes/compare")
+def compare_suite_schemes(req: SuiteSchemeCompareRequest) -> dict[str, Any]:
+    m = M.find(req.mid)
+    if m is None:
+        raise HTTPException(404, f"找不到評估方法：{req.mid}")
+    cols: list[tuple[str, dict[str, Any]]] = [("目前輸入", _coerce_values(m, req.currentValues))]
+    for s in req.schemes:
+        cols.append((s.name or "未命名方案", _coerce_values(m, s.values)))
+
+    results: list[tuple[Any, str]] = []
+    for _, v in cols:
+        try:
+            rep = m.compute(copy.deepcopy(v))
+            results.append((rep, ""))
+        except Exception as exc:  # noqa: BLE001
+            results.append((None, str(exc) or exc.__class__.__name__))
+
+    labels: list[str] = []
+    for rep, _ in results:
+        for k, _ in (rep.summary if rep else []):
+            ks = str(k)
+            if ks not in labels:
+                labels.append(ks)
+
+    summary_rows: list[dict[str, Any]] = []
+    for label in labels:
+        row_vals = [str(dict(rep.summary).get(label, "")) if rep else "" for rep, _ in results]
+        non_empty = {v for v in row_vals if v}
+        summary_rows.append({"label": label, "values": row_vals, "changed": len(non_empty) > 1})
+
+    errors = [err for _, err in results]
+
+    diff_rows: list[dict[str, Any]] = []
+    for f in m.fields:
+        if f.kind == "header":
+            continue
+        raw_vals = [v.get(f.key) for _, v in cols]
+        if any(x != raw_vals[0] for x in raw_vals[1:]):
+            diff_rows.append({
+                "key": f.key,
+                "label": f.label,
+                "values": [_fmt_field_diff(f, x, raw_vals[0] if i else None) for i, x in enumerate(raw_vals)],
+            })
+
+    return {
+        "mid": m.mid,
+        "methodName": m.name,
+        "columns": [n for n, _ in cols],
+        "summaryRows": summary_rows,
+        "errors": errors,
+        "diffRows": diff_rows[:25],
+        "extraDiffCount": max(0, len(diff_rows) - 25),
     }
 
 
@@ -291,30 +513,193 @@ def reuse_suite_inputs(req: SuiteReuseRequest) -> dict[str, Any]:
     return {"reusedCount": len(reused), "values": reused}
 
 
+def _serialize_source_groups(group_keys: list[str], manual_root: str) -> list[dict[str, Any]]:
+    avail_cache: dict[str, bool] = {}
+    out: list[dict[str, Any]] = []
+    for g in group_keys:
+        G = sources.GROUPS[g]
+        mkey = G["manual"]
+        man_name = sources.MANUALS[mkey][0]
+        if mkey not in avail_cache:
+            avail_cache[mkey] = _resolve_manual_pdf(mkey, manual_root) is not None
+        for item, val, ref, page, note, _ in G["items"]:
+            out.append({
+                "group": G["title"],
+                "manualKey": mkey,
+                "manual": man_name,
+                "item": item,
+                "value": val,
+                "reference": ref,
+                "page": "" if page is None else f"p.{page}",
+                "pageNum": int(page) if isinstance(page, int) else None,
+                "pdfAvailable": avail_cache[mkey],
+                "note": note,
+            })
+    return out
+
+
 @router.get("/sources")
 def get_suite_sources(mid: str) -> dict[str, Any]:
     m = M.find(mid)
     if m is None:
         raise HTTPException(404, f"找不到評估方法：{mid}")
-    rows = sources.rows_for(m.edition, m.btype, m.name)
+    mroot = _load_manual_root()
+    method_keys = sources.groups_for(m.edition, m.btype, m.name)
+    all_keys = list(sources.GROUPS.keys())
+    manuals_meta = [
+        {
+            "key": k,
+            "name": name,
+            "relPath": rel,
+            "available": _resolve_manual_pdf(k, mroot) is not None,
+        }
+        for k, (name, rel) in sources.MANUALS.items()
+    ]
     return {
         "mid": m.mid,
-        "rows": [
-            {
-                "group": grp,
-                "manual": man,
-                "item": it,
-                "value": val,
-                "reference": ref,
-                "page": pg,
-                "note": note,
-            }
-            for grp, man, it, val, ref, pg, note in rows
-        ],
+        "manualRoot": mroot,
+        "availableManualCount": sum(1 for x in manuals_meta if x["available"]),
+        "totalManualCount": len(manuals_meta),
+        "manuals": manuals_meta,
+        "rows": _serialize_source_groups(method_keys, mroot),
+        "allRows": _serialize_source_groups(all_keys, mroot),
         "typoNotes": [
             {"source": s, "original": o, "fixed": fx, "basis": b}
             for s, o, fx, b in sources.TYPO_NOTES
         ],
+    }
+
+
+@router.get("/manuals/config")
+def get_manual_config() -> dict[str, Any]:
+    mroot = _load_manual_root()
+    manuals_meta = [
+        {
+            "key": k,
+            "name": name,
+            "relPath": rel,
+            "available": _resolve_manual_pdf(k, mroot) is not None,
+        }
+        for k, (name, rel) in sources.MANUALS.items()
+    ]
+    return {
+        "manualRoot": mroot,
+        "availableManualCount": sum(1 for x in manuals_meta if x["available"]),
+        "totalManualCount": len(manuals_meta),
+        "manuals": manuals_meta,
+    }
+
+
+@router.post("/manuals/config")
+def save_manual_config(req: SuiteManualConfigRequest) -> dict[str, Any]:
+    saved = _save_manual_root(req.manualRoot)
+    return get_manual_config() if saved == _load_manual_root() else {
+        "manualRoot": saved,
+        "availableManualCount": 0,
+        "totalManualCount": len(sources.MANUALS),
+        "manuals": [],
+    }
+
+
+@router.get("/manuals/pdf")
+def serve_manual_pdf(key: str) -> FileResponse:
+    if key not in sources.MANUALS:
+        raise HTTPException(404, f"未知的手冊代號：{key}")
+    fp = _resolve_manual_pdf(key)
+    if fp is None or not fp.is_file():
+        raise HTTPException(404, f"找不到手冊 PDF（{sources.MANUALS[key][0]}），請先設定本機手冊資料夾。")
+    return FileResponse(
+        path=str(fp),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"inline; filename=\"{key}.pdf\""},
+    )
+
+
+@router.post("/import-legacy-project")
+def import_legacy_suite_project(req: SuiteLegacyImportRequest) -> dict[str, Any]:
+    data = req.payload or {}
+    methods_raw = data.get("methods")
+    if not isinstance(methods_raw, dict):
+        raise HTTPException(400, "非有效的舊版日常節能綠建築軟體專案檔（缺少 methods 欄位）。")
+
+    clean_values: dict[str, dict[str, Any]] = {}
+    for mid, v in methods_raw.items():
+        if isinstance(v, dict) and M.find(str(mid)) is not None:
+            clean_values[str(mid)] = v
+
+    raw_schemes = data.get("schemes") if isinstance(data.get("schemes"), dict) else {}
+    clean_schemes: dict[str, list[dict[str, Any]]] = {}
+    total_schemes = 0
+    for mid, lst in raw_schemes.items():
+        if isinstance(lst, list) and M.find(str(mid)) is not None:
+            valid = [
+                {"name": str(s.get("name") or "未命名方案"), "values": s["values"]}
+                for s in lst
+                if isinstance(s, dict) and isinstance(s.get("values"), dict)
+            ]
+            if valid:
+                clean_schemes[str(mid)] = valid
+                total_schemes += len(valid)
+
+    raw_declared = data.get("declared") if isinstance(data.get("declared"), dict) else {}
+    clean_declared: dict[str, dict[str, str]] = {}
+    for mid, d in raw_declared.items():
+        if isinstance(d, dict):
+            entries = {str(k): str(v) for k, v in d.items() if v not in (None, "")}
+            if entries:
+                clean_declared[str(mid)] = entries
+
+    raw_info = data.get("project") if isinstance(data.get("project"), dict) else {}
+    clean_info = {str(k): str(v) for k, v in raw_info.items() if v not in (None, "")}
+
+    active_mid = str(data.get("current") or "")
+    m_active = M.find(active_mid) if active_mid else None
+    if m_active is None and clean_values:
+        first_mid = next(iter(clean_values.keys()))
+        m_active = M.find(first_mid)
+        active_mid = first_mid if m_active else ""
+
+    active_edition = m_active.edition if m_active else None
+    is_eewh_ed = bool(active_edition and ("EEWH" in active_edition or "技術規則" in active_edition) and "BERS" not in active_edition)
+
+    prj = create_demo_project()
+    prj.assessmentMode = "eac_only" if is_eewh_ed else "bers_full"
+    if clean_info.get("案名"):
+        prj.meta.projectName = clean_info["案名"]
+    if clean_info.get("地址"):
+        prj.meta.address = clean_info["地址"]
+    if clean_info.get("申請人") or clean_info.get("起造人"):
+        prj.meta.applicant = clean_info.get("申請人") or clean_info.get("起造人") or prj.meta.applicant
+    if clean_info.get("設計／申請單位") or clean_info.get("建築師／技師"):
+        prj.meta.assessor = clean_info.get("設計／申請單位") or clean_info.get("建築師／技師") or prj.meta.assessor
+    if clean_info.get("所屬行政區"):
+        prj.meta.city = clean_info["所屬行政區"]
+    if clean_info.get("建築物概要"):
+        prj.meta.buildingSummary = clean_info["建築物概要"]
+    if clean_info.get("建築執照字號"):
+        prj.meta.buildingPermitNo = clean_info["建築執照字號"]
+    if clean_info.get("使用執照字號"):
+        prj.meta.usagePermitNo = clean_info["使用執照字號"]
+    if clean_info.get("地號"):
+        prj.meta.landLotNo = clean_info["地號"]
+    if clean_info.get("建築物門牌"):
+        prj.meta.doorplateNo = clean_info["建築物門牌"]
+
+    prj.suiteState.activeEdition = active_edition
+    prj.suiteState.activeMid = active_mid
+    prj.suiteState.valuesByMid = clean_values
+    prj.suiteState.declaredByMid = clean_declared
+    prj.suiteState.schemesByMid = clean_schemes
+    prj.suiteState.projectInfo = clean_info
+
+    return {
+        "project": prj.model_dump(mode="json"),
+        "importedMethods": len(clean_values),
+        "importedSchemes": total_schemes,
+        "importedDeclared": len(clean_declared),
+        "activeEdition": active_edition,
+        "activeMid": active_mid,
+        "summary": f"已無痛轉入舊版專案「{prj.meta.projectName}」（含 {len(clean_values)} 套方法、{total_schemes} 組方案、{len(clean_declared)} 份審查主張值）。",
     }
 
 
@@ -334,10 +719,21 @@ def check_suite_export_blanks(req: SuiteExportRequest) -> dict[str, Any]:
         for k in core_keys
         if not str(info.get(k) or "").strip()
     ]
+    untouched = _untouched_fields(m, vals)
+    sanity_warnings = sanity_check(vals, m.fields)
+    miss_inputs = [{"key": k, "label": lab, "definite": bool(d)} for k, lab, d in missing_data(vals, m.fields)]
+    undeclared_count = 0
+    if req.reviewMode:
+        dec = req.declared or {}
+        undeclared_count = sum(1 for k, _ in rep.summary if not str(dec.get(str(k)) or "").strip())
     return {
         "templateKey": tkey,
         "templateName": _template_display(tkey),
         "missing": missing,
+        "untouchedFields": untouched,
+        "missingInputs": miss_inputs,
+        "sanityWarnings": sanity_warnings,
+        "undeclaredCount": undeclared_count,
     }
 
 

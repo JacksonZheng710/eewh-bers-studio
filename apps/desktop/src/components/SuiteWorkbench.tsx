@@ -1,17 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle, AlertTriangle, BookOpen, Calculator, CheckCircle2, ChevronDown, ChevronRight,
-  ClipboardCheck, Copy, Download, FileSearch, FileSpreadsheet, FileText, FolderInput, Plus,
-  RefreshCw, Settings2, Sparkles, Trash2, X,
+  AlertCircle, AlertTriangle, ArrowDownToLine, BookOpen, Calculator, CheckCircle2, ChevronDown, ChevronRight,
+  ClipboardCheck, Columns3, Copy, Download, ExternalLink, FileSearch, FileSpreadsheet, FileText, FolderInput,
+  FolderOpen, Plus, RefreshCw, Search, Settings2, Sparkles, Trash2, X,
 } from 'lucide-react';
 import {
-  checkSuiteExportBlanks, computeSuiteMethod, downloadSuiteDocx, downloadSuiteReviewXlsx,
-  downloadSuiteXlsx, fetchSuiteMethods, fetchSuiteSources, fileToBase64, parseSuiteAssessment,
-  parseSuiteDrawing, reuseSuiteInputs,
+  checkSuiteExportBlanks, compareSuiteSchemes, computeSuiteMethod, downloadSuiteDocx, downloadSuiteReviewXlsx,
+  downloadSuiteXlsx, fetchSuiteMethods, fetchSuiteSources, fileToBase64, getManualPdfUrl, parseSuiteAssessment,
+  parseSuiteDrawing, reuseSuiteInputs, saveManualConfig,
 } from '../api';
 import type {
-  Project, SuiteAssessmentParseResult, SuiteComputeResult, SuiteFieldSpec,
-  SuiteMethodSpec, SuiteMethodsPayload, SuiteProjectState, SuiteSourcesPayload,
+  Project, ScenarioCalculationResult, SuiteAssessmentParseResult, SuiteComputeResult, SuiteExportCheckResult,
+  SuiteFieldSpec, SuiteMethodSpec, SuiteMethodsPayload, SuiteProjectState, SuiteSchemeCompareResult,
+  SuiteSchemeItem, SuiteSourceRow, SuiteSourcesPayload,
 } from '../types';
 
 const AI_CFG_KEY = 'eewh_suite_ai_cfg_v1';
@@ -39,9 +40,10 @@ function makeDefaultRow(cols: SuiteFieldSpec[], rowLabel?: string): Record<strin
 export const SuiteWorkbench: React.FC<{
   project: Project;
   selectedEdition?: string;
+  activeScenarioResult?: ScenarioCalculationResult | null;
   onChangeSuiteState: (updater: (prev: SuiteProjectState) => SuiteProjectState) => void;
   onNotify: (msg: string) => void;
-}> = ({ project, selectedEdition, onChangeSuiteState, onNotify }) => {
+}> = ({ project, selectedEdition, activeScenarioResult, onChangeSuiteState, onNotify }) => {
   const [payload, setPayload] = useState<SuiteMethodsPayload | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [edition, setEdition] = useState<string>('');
@@ -51,9 +53,12 @@ export const SuiteWorkbench: React.FC<{
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [result, setResult] = useState<SuiteComputeResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [toolOut, setToolOut] = useState<{ eev?: number; eac?: number; el?: number }>({});
+  const [highlightedFieldKey, setHighlightedFieldKey] = useState<string | null>(null);
 
   const valuesByMid = project.suiteState?.valuesByMid || {};
   const declaredByMid = project.suiteState?.declaredByMid || {};
+  const schemesByMid = project.suiteState?.schemesByMid || {};
   const projInfo: Record<string, string> = useMemo(() => ({
     案名: project.meta.projectName || '',
     地址: project.meta.address || '',
@@ -79,11 +84,20 @@ export const SuiteWorkbench: React.FC<{
   const setProjInfo = (fn: (prev: Record<string, string>) => Record<string, string>) =>
     onChangeSuiteState((st) => ({ ...st, projectInfo: fn(st.projectInfo || {}) }));
 
+  const setSchemesByMid = (fn: (prev: Record<string, SuiteSchemeItem[]>) => Record<string, SuiteSchemeItem[]>) =>
+    onChangeSuiteState((st) => ({ ...st, schemesByMid: fn(st.schemesByMid || {}) }));
+
   // Modals
   const [showProjModal, setShowProjModal] = useState(false);
   const [showSourcesModal, setShowSourcesModal] = useState(false);
   const [sourcesData, setSourcesData] = useState<SuiteSourcesPayload | null>(null);
-  const [sourcesTab, setSourcesTab] = useState<'method' | 'typos'>('method');
+  const [sourcesTab, setSourcesTab] = useState<'method' | 'all' | 'typos'>('method');
+  const [sourceSearch, setSourceSearch] = useState('');
+  const [manualRootInput, setManualRootInput] = useState('');
+  const [pdfPreview, setPdfPreview] = useState<{ manualKey: string; manualName: string; pageNum: number } | null>(null);
+  const [showSchemeModal, setShowSchemeModal] = useState(false);
+  const [schemeCmp, setSchemeCmp] = useState<SuiteSchemeCompareResult | null>(null);
+  const [newSchemeName, setNewSchemeName] = useState('');
   const [showReviewPanel, setShowReviewPanel] = useState(false);
   const [assessResult, setAssessResult] = useState<SuiteAssessmentParseResult | null>(null);
   const [showAiModal, setShowAiModal] = useState(false);
@@ -94,7 +108,7 @@ export const SuiteWorkbench: React.FC<{
     } catch { /* ignore */ }
     return { enabled: false, url: 'https://140.128.84.103', key: '', model: '' };
   });
-  const [blankCheckModal, setBlankCheckModal] = useState<{ templateKey: string | null; templateName: string; missing: { key: string; label: string; hint: string }[] } | null>(null);
+  const [blankCheckModal, setBlankCheckModal] = useState<(SuiteExportCheckResult & { requestedTemplateKey: string | null }) | null>(null);
 
   useEffect(() => {
     fetchSuiteMethods()
@@ -170,11 +184,170 @@ export const SuiteWorkbench: React.FC<{
     let alive = true;
     const t = window.setTimeout(() => {
       computeSuiteMethod(activeMethod.mid, curValues, curDeclared)
-        .then((r) => { if (alive) setResult(r); })
+        .then((r) => {
+          if (!alive) return;
+          setResult(r);
+          // Capture calculation tool outputs (EEV / EAC / EL) for one-click sync to main methods
+          if (r.ok && activeMethod.edition.startsWith('計算工具') && r.outputs) {
+            const nextTools: { eev?: number; eac?: number; el?: number } = {};
+            for (const k of ['eev', 'eac', 'el'] as const) {
+              const v = r.outputs[k] ?? r.outputs[k.toUpperCase()];
+              if (typeof v === 'number' && Number.isFinite(v)) nextTools[k] = v;
+            }
+            if (Object.keys(nextTools).length > 0) setToolOut((prev) => ({ ...prev, ...nextTools }));
+          }
+        })
         .catch(() => { /* ignore transient */ });
     }, 180);
     return () => { alive = false; window.clearTimeout(t); };
   }, [activeMethod, curValues, curDeclared]);
+
+  const curSchemes: SuiteSchemeItem[] = useMemo(
+    () => (activeMethod ? schemesByMid[activeMethod.mid] || [] : []),
+    [activeMethod, schemesByMid],
+  );
+
+  const focusField = (fieldKey?: string | null) => {
+    if (!fieldKey || !activeMethod) return;
+    // Expand the group containing this field first
+    let grpHeaderKey: string | null = null;
+    let gi = -1;
+    for (const f of activeMethod.fields) {
+      if (f.kind === 'header') {
+        gi += 1;
+        grpHeaderKey = f.key;
+      } else if (f.key === fieldKey) {
+        const gKey = `${activeMethod.mid}:${grpHeaderKey || Math.max(0, gi)}`;
+        setCollapsedGroups((p) => ({ ...p, [gKey]: false }));
+        break;
+      }
+    }
+    setHighlightedFieldKey(fieldKey);
+    window.setTimeout(() => {
+      const el = document.getElementById(`suite-field-${fieldKey}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const input = el.querySelector<HTMLElement>('input, select, textarea');
+        input?.focus();
+      }
+    }, 80);
+    window.setTimeout(() => setHighlightedFieldKey((cur) => (cur === fieldKey ? null : cur)), 2400);
+  };
+
+  const handleSyncFromWorkbench = () => {
+    if (!activeMethod) return;
+    const sourcesVals: Partial<Record<'eev' | 'eac' | 'el', number>> = {};
+    if (activeScenarioResult) {
+      if (Number.isFinite(activeScenarioResult.eevFinal)) sourcesVals.eev = activeScenarioResult.eevFinal;
+      if (Number.isFinite(activeScenarioResult.eacFinal)) sourcesVals.eac = activeScenarioResult.eacFinal;
+      if (Number.isFinite(activeScenarioResult.elFinal)) sourcesVals.el = activeScenarioResult.elFinal;
+    }
+    // Calculation tool outputs override studio values if user computed them in 計算工具
+    if (toolOut.eev !== undefined) sourcesVals.eev = toolOut.eev;
+    if (toolOut.eac !== undefined) sourcesVals.eac = toolOut.eac;
+    if (toolOut.el !== undefined) sourcesVals.el = toolOut.el;
+
+    if (!Object.keys(sourcesVals).length) {
+      onNotify('尚無可帶入的 EEV／EAC／EL 數值，請先在「多方案工作台」或「計算工具」完成計算。');
+      return;
+    }
+    const fieldMap = new Map(activeMethod.fields.map((f) => [f.key, f]));
+    const updates: Record<string, unknown> = {};
+    const appliedLabels: string[] = [];
+    for (const k of ['eev', 'eac', 'el'] as const) {
+      const val = sourcesVals[k];
+      if (val === undefined) continue;
+      for (const prefix of ['', 'p1_']) {
+        const targetKey = `${prefix}${k}`;
+        if (fieldMap.has(targetKey)) {
+          const rounded = Math.round(val * 1000) / 1000;
+          updates[targetKey] = rounded;
+          const modeKey = `${targetKey}_mode`;
+          const modeField = fieldMap.get(modeKey);
+          if (modeField && modeField.options?.includes('直接輸入')) {
+            updates[modeKey] = '直接輸入';
+          }
+          appliedLabels.push(`${k.toUpperCase()}=${rounded.toFixed(3)}`);
+          break;
+        }
+      }
+    }
+    if (!appliedLabels.length) {
+      onNotify('目前評估方法沒有可對應的 EEV／EAC／EL 直接輸入欄位。');
+      return;
+    }
+    setValuesByMid((prev) => ({
+      ...prev,
+      [activeMethod.mid]: { ...activeMethod.defaults, ...(prev[activeMethod.mid] || {}), ...updates },
+    }));
+    onNotify(`已一鍵帶入：${appliedLabels.join('、')}！`);
+  };
+
+  const refreshSchemeCompare = async (schemesList: SuiteSchemeItem[]) => {
+    if (!activeMethod) return;
+    try {
+      const cmp = await compareSuiteSchemes(activeMethod.mid, curValues, schemesList);
+      setSchemeCmp(cmp);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleOpenSchemeCompare = async () => {
+    if (!activeMethod) return;
+    setShowSchemeModal(true);
+    setNewSchemeName(`方案 ${curSchemes.length + 1}`);
+    await refreshSchemeCompare(curSchemes);
+  };
+
+  const handleSaveCurrentAsScheme = async () => {
+    if (!activeMethod) return;
+    const name = newSchemeName.trim() || `方案 ${curSchemes.length + 1}`;
+    const nextList: SuiteSchemeItem[] = [...curSchemes, { name, values: JSON.parse(JSON.stringify(curValues)) }];
+    setSchemesByMid((p) => ({ ...p, [activeMethod.mid]: nextList }));
+    setNewSchemeName(`方案 ${nextList.length + 1}`);
+    await refreshSchemeCompare(nextList);
+    onNotify(`已將目前輸入存為方案「${name}」（隨 Ctrl+S 永久保存於專案檔）。`);
+  };
+
+  const handleApplyScheme = (idx: number) => {
+    if (!activeMethod || !curSchemes[idx]) return;
+    const chosen = curSchemes[idx];
+    setValuesByMid((p) => ({
+      ...p,
+      [activeMethod.mid]: { ...activeMethod.defaults, ...JSON.parse(JSON.stringify(chosen.values)) },
+    }));
+    setShowSchemeModal(false);
+    onNotify(`已套用方案「${chosen.name}」至目前輸入！`);
+  };
+
+  const handleDeleteScheme = async (idx: number) => {
+    if (!activeMethod || !curSchemes[idx]) return;
+    const name = curSchemes[idx].name;
+    const nextList = curSchemes.filter((_, i) => i !== idx);
+    setSchemesByMid((p) => ({ ...p, [activeMethod.mid]: nextList }));
+    await refreshSchemeCompare(nextList);
+    onNotify(`已刪除方案「${name}」。`);
+  };
+
+  const handleRenameScheme = async (idx: number) => {
+    if (!activeMethod || !curSchemes[idx]) return;
+    const nextName = window.prompt('請輸入新的方案名稱：', curSchemes[idx].name);
+    if (!nextName || !nextName.trim()) return;
+    const nextList = curSchemes.map((s, i) => (i === idx ? { ...s, name: nextName.trim() } : s));
+    setSchemesByMid((p) => ({ ...p, [activeMethod.mid]: nextList }));
+    await refreshSchemeCompare(nextList);
+  };
+
+  const handleOpenManualPdf = (row: SuiteSourceRow) => {
+    if (!row.pageNum) return;
+    if (!row.pdfAvailable) {
+      const mInfo = sourcesData?.manuals.find((x) => x.key === row.manualKey);
+      onNotify(`本機尚未找到手冊「${row.manual}」（預期檔名：${mInfo?.relPath || row.manualKey}）。請先在上方設定本機手冊資料夾！`);
+      return;
+    }
+    setPdfPreview({ manualKey: row.manualKey, manualName: row.manual, pageNum: row.pageNum });
+  };
 
   const updateVal = (key: string, val: unknown) => {
     if (!activeMethod) return;
@@ -206,7 +379,29 @@ export const SuiteWorkbench: React.FC<{
     try {
       const s = await fetchSuiteSources(activeMethod.mid);
       setSourcesData(s);
+      setManualRootInput(s.manualRoot || '');
       setShowSourcesModal(true);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handlePickManualFolder = async () => {
+    let chosen = manualRootInput.trim();
+    if (window.eewhDesktop?.selectFolder) {
+      const dir = await window.eewhDesktop.selectFolder('選擇存放官方綠建築／建築能效手冊 PDF 之資料夾');
+      if (!dir) return;
+      chosen = dir;
+      setManualRootInput(dir);
+    }
+    try {
+      await saveManualConfig(chosen);
+      if (activeMethod) {
+        const refreshed = await fetchSuiteSources(activeMethod.mid);
+        setSourcesData(refreshed);
+        setManualRootInput(refreshed.manualRoot || '');
+        onNotify(`已更新手冊資料夾：偵測到 ${refreshed.availableManualCount} / ${refreshed.totalManualCount} 本官方手冊 PDF。`);
+      }
     } catch (e) {
       onNotify(e instanceof Error ? e.message : String(e));
     }
@@ -311,9 +506,9 @@ export const SuiteWorkbench: React.FC<{
     setBusy(true);
     try {
       if (!skipCheck) {
-        const chk = await checkSuiteExportBlanks(activeMethod.mid, curValues, projInfo, templateKey);
-        if (chk.missing.length > 0) {
-          setBlankCheckModal({ templateKey: templateKey || chk.templateKey, templateName: chk.templateName, missing: chk.missing });
+        const chk = await checkSuiteExportBlanks(activeMethod.mid, curValues, projInfo, templateKey, curDeclared, showReviewPanel);
+        if (chk.missing.length > 0 || chk.untouchedFields.length > 0 || chk.undeclaredCount > 0) {
+          setBlankCheckModal({ ...chk, requestedTemplateKey: templateKey || chk.templateKey });
           setBusy(false);
           return;
         }
@@ -406,6 +601,12 @@ export const SuiteWorkbench: React.FC<{
                 <RefreshCw size={13} />帶入前法輸入
               </button>
             )}
+            <button type="button" onClick={handleSyncFromWorkbench} title="一鍵把多方案工作台（含 VRF 管損／表 2-4.8）或計算工具算出的 EEV／EAC／EL 帶入本表單" style={{ fontSize: 12 }}>
+              <ArrowDownToLine size={13} />從工作台帶入
+            </button>
+            <button type="button" onClick={handleOpenSchemeCompare} title="將目前輸入存成多個方案，並排比較結果與輸入差異（可一鍵切換）" style={{ fontSize: 12 }}>
+              <Columns3 size={13} />方案比較{curSchemes.length > 0 ? ` (${curSchemes.length})` : ''}
+            </button>
             <label style={{ fontSize: 12, padding: '4px 9px', border: '1px solid var(--color-border)', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--color-surface)' }} title="讀取申請者評定書 PDF / Word，自動偵測評估方法與宣告數值進入審查比對">
               <FolderInput size={13} />讀評定書(審查)
               <input type="file" accept=".pdf,.docx" style={{ display: 'none' }} onChange={(e) => { handleImportAssessment(e.target.files?.[0] || null); e.target.value = ''; }} />
@@ -506,6 +707,10 @@ export const SuiteWorkbench: React.FC<{
                     <div className={hasTable ? '' : 'form-grid'} style={hasTable ? { display: 'flex', flexDirection: 'column', gap: 10 } : undefined}>
                       {visibleFields.map((f) => {
                         const val = curValues[f.key];
+                        const isHi = highlightedFieldKey === f.key;
+                        const hiStyle: React.CSSProperties | undefined = isHi
+                          ? { outline: '2px solid var(--status-danger-fg)', borderRadius: 6, padding: 4, background: 'var(--status-danger-bg)' }
+                          : undefined;
                         if (f.kind === 'table') {
                           const cols = f.columns || [];
                           const fixedLabels = f.rowLabels || [];
@@ -519,7 +724,7 @@ export const SuiteWorkbench: React.FC<{
                             setRows(next);
                           };
                           return (
-                            <div key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <div key={f.key} id={`suite-field-${f.key}`} style={{ display: 'flex', flexDirection: 'column', gap: 6, ...(hiStyle || {}) }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <label style={{ fontSize: 12.5, fontWeight: 600 }} title={f.tip || undefined}>{stripTags(f.label)} ({rows.length} 列)</label>
                                 {!fixedLabels.length && (
@@ -609,7 +814,7 @@ export const SuiteWorkbench: React.FC<{
                         }
                         if (f.kind === 'bool') {
                           return (
-                            <label key={f.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500, cursor: 'pointer' }} title={f.tip || undefined}>
+                            <label key={f.key} id={`suite-field-${f.key}`} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500, cursor: 'pointer', ...(hiStyle || {}) }} title={f.tip || undefined}>
                               <input type="checkbox" checked={Boolean(val)} onChange={(e) => updateVal(f.key, e.target.checked)} />
                               <span>{stripTags(f.label)}</span>
                             </label>
@@ -617,7 +822,7 @@ export const SuiteWorkbench: React.FC<{
                         }
                         if (f.kind === 'choice') {
                           return (
-                            <div key={f.key} className="field" title={f.tip || undefined}>
+                            <div key={f.key} id={`suite-field-${f.key}`} className="field" style={hiStyle} title={f.tip || undefined}>
                               <label>{stripTags(f.label)}{f.unit ? ` (${f.unit})` : ''}</label>
                               <select value={String(val ?? f.options?.[0] ?? '')} onChange={(e) => updateVal(f.key, e.target.value)}>
                                 {(f.options || []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
@@ -627,7 +832,7 @@ export const SuiteWorkbench: React.FC<{
                         }
                         if (f.kind === 'text') {
                           return (
-                            <div key={f.key} className="field" style={f.multiline ? { gridColumn: '1 / -1' } : undefined} title={f.tip || undefined}>
+                            <div key={f.key} id={`suite-field-${f.key}`} className="field" style={{ ...(f.multiline ? { gridColumn: '1 / -1' } : {}), ...(hiStyle || {}) }} title={f.tip || undefined}>
                               <label>{stripTags(f.label)}</label>
                               {f.multiline ? (
                                 <textarea rows={2} value={String(val ?? '')} placeholder={f.hint || ''} onChange={(e) => updateVal(f.key, e.target.value)} style={{ width: '100%', padding: 6, borderRadius: 6, border: '1px solid var(--color-border)' }} />
@@ -638,7 +843,7 @@ export const SuiteWorkbench: React.FC<{
                           );
                         }
                         return (
-                          <div key={f.key} className="field" title={f.tip || undefined}>
+                          <div key={f.key} id={`suite-field-${f.key}`} className="field" style={hiStyle} title={f.tip || undefined}>
                             <label>{stripTags(f.label)}{f.unit ? ` (${f.unit})` : ''}</label>
                             <input
                               type="number"
@@ -698,8 +903,35 @@ export const SuiteWorkbench: React.FC<{
             )}
 
             {result && !result.ok && (
-              <div style={{ padding: 10, borderRadius: 6, background: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)', fontSize: 12.5, display: 'flex', gap: 6, alignItems: 'center' }}>
-                <AlertCircle size={15} /><span>{result.error}</span>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => focusField(result.errorFieldKey)}
+                title={result.errorFieldKey ? '點擊立即捲動並聚焦至該輸入欄位' : undefined}
+                style={{
+                  padding: 10, borderRadius: 6, background: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)',
+                  fontSize: 12.5, display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'space-between',
+                  cursor: result.errorFieldKey ? 'pointer' : 'default',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><AlertCircle size={15} />{result.error}</span>
+                {result.errorFieldKey && <span style={{ fontSize: 11.5, textDecoration: 'underline', whiteSpace: 'nowrap' }}>點此前往欄位 →</span>}
+              </div>
+            )}
+
+            {result && result.missingItems.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--color-muted-foreground)', fontWeight: 600 }}>待補欄位：</span>
+                {result.missingItems.slice(0, 6).map((mi, idx) => (
+                  <button
+                    key={`${mi.key}-${idx}`}
+                    type="button"
+                    style={{ fontSize: 11, padding: '2px 7px', borderRadius: 999, background: mi.definite ? 'var(--status-danger-bg)' : 'var(--status-warn-bg)', color: mi.definite ? 'var(--status-danger-fg)' : 'var(--status-warn-fg)', border: 'none' }}
+                    onClick={() => focusField(mi.key)}
+                  >
+                    {stripTags(mi.label)} →
+                  </button>
+                ))}
               </div>
             )}
 
@@ -831,54 +1063,215 @@ export const SuiteWorkbench: React.FC<{
         </div>
       )}
 
-      {/* Modal: Pre-Export Blank Field Check */}
+      {/* Modal: Pre-Export Blank + Untouched Default + Review Check */}
       {blankCheckModal && (
         <div className="modal-backdrop" onClick={() => setBlankCheckModal(null)}>
-          <div className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 620, maxHeight: '85vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <h3 style={{ margin: 0 }}>匯出前空白欄位提醒（{blankCheckModal.templateName}）</h3>
+              <h3 style={{ margin: 0 }}>匯出前完整檢核（{blankCheckModal.templateName}）</h3>
               <button type="button" className="btn-ghost" onClick={() => setBlankCheckModal(null)}><X size={16} /></button>
             </div>
-            <p style={{ fontSize: 12.5, color: 'var(--color-muted-foreground)', margin: '0 0 10px' }}>
-              以下官方評定書欄位目前為空白，可直接在此快速補填，或略過照常匯出（空白欄位在 Word 中會以醒目標記顯示）：
-            </p>
-            <div className="form-grid">
-              {blankCheckModal.missing.map((m) => (
-                <div key={m.key} className="field">
-                  <label>{m.label}</label>
-                  <input type="text" placeholder={m.hint} value={projInfo[m.key] || ''} onChange={(e) => setProjInfo((p) => ({ ...p, [m.key]: e.target.value }))} />
+            {blankCheckModal.undeclaredCount > 0 && (
+              <div style={{ padding: 8, borderRadius: 6, background: 'var(--status-warn-bg)', color: 'var(--status-warn-fg)', fontSize: 12, marginBottom: 10 }}>
+                <strong>審查模式提醒：</strong>尚有 {blankCheckModal.undeclaredCount} 項摘要結果未填入申請書主張值。
+              </div>
+            )}
+            {blankCheckModal.untouchedFields.length > 0 && (
+              <div style={{ padding: 8, borderRadius: 6, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)', fontSize: 12, marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>尚有 {blankCheckModal.untouchedFields.length} 個數值欄位仍為預設 0（點選可立即跳回檢查）：</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {blankCheckModal.untouchedFields.slice(0, 12).map((u) => (
+                    <button key={u.key} type="button" style={{ fontSize: 11.5, padding: '2px 8px' }} onClick={() => { setBlankCheckModal(null); focusField(u.key); }}>
+                      {stripTags(u.label)} →
+                    </button>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </div>
+            )}
+            {blankCheckModal.missing.length > 0 && (
+              <>
+                <p style={{ fontSize: 12.5, color: 'var(--color-muted-foreground)', margin: '0 0 10px' }}>
+                  以下官方評定書專案欄位目前為空白，可直接在此快速補填，或略過照常匯出：
+                </p>
+                <div className="form-grid">
+                  {blankCheckModal.missing.map((m) => (
+                    <div key={m.key} className="field">
+                      <label>{m.label}</label>
+                      <input type="text" placeholder={m.hint} value={projInfo[m.key] || ''} onChange={(e) => setProjInfo((p) => ({ ...p, [m.key]: e.target.value }))} />
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
-              <button type="button" onClick={() => setBlankCheckModal(null)}>取消</button>
-              <button type="button" className="btn-primary" onClick={() => { const tk = blankCheckModal.templateKey; setBlankCheckModal(null); handleExportDocx(tk, true); }}>確認並匯出 Word</button>
+              <button type="button" onClick={() => setBlankCheckModal(null)}>返回檢查</button>
+              <button type="button" className="btn-primary" onClick={() => { const tk = blankCheckModal.requestedTemplateKey; setBlankCheckModal(null); handleExportDocx(tk, true); }}>確認並匯出 Word</button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Modal: Sources & 18 Official Template Typo Corrections */}
+      {/* Modal: 47-Method Named Scheme Snapshot & Side-by-Side Diff Compare */}
+      {showSchemeModal && (
+        <div className="modal-backdrop" onClick={() => setShowSchemeModal(false)}>
+          <div className="modal-card" style={{ maxWidth: 960, width: '94vw', maxHeight: '86vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <h3 style={{ margin: 0 }}>方案比較 — {activeMethod.name}</h3>
+              <button type="button" className="btn-ghost" onClick={() => setShowSchemeModal(false)}><X size={16} /></button>
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--color-muted-foreground)', margin: '0 0 10px' }}>
+              把目前輸入存成命名方案（例如「原設計」「換一級主機」），改完輸入再存一個即可並排比較。所有方案皆隨 <code>Ctrl+S</code> 保存於專案檔，有差異的計算結果會自動標紅。
+            </p>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                placeholder="輸入新方案名稱…"
+                value={newSchemeName}
+                onChange={(e) => setNewSchemeName(e.target.value)}
+                style={{ minWidth: 200, fontSize: 12.5 }}
+              />
+              <button type="button" className="btn-primary" style={{ fontSize: 12 }} onClick={handleSaveCurrentAsScheme}>
+                <Plus size={13} />目前輸入存成方案
+              </button>
+            </div>
+            {schemeCmp && (
+              <div className="table-wrap" style={{ maxHeight: '58vh', overflow: 'auto' }}>
+                <table className="data-grid" style={{ fontSize: 12 }}>
+                  <thead>
+                    <tr>
+                      <th style={{ minWidth: 160 }}>比較項目</th>
+                      {schemeCmp.columns.map((col, ci) => (
+                        <th key={ci} style={{ minWidth: 140, textAlign: 'center' }}>
+                          <div>{col}</div>
+                          {ci > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'center', gap: 4, marginTop: 4 }}>
+                              <button type="button" style={{ fontSize: 10.5, padding: '1px 6px' }} onClick={() => handleApplyScheme(ci - 1)}>套用</button>
+                              <button type="button" style={{ fontSize: 10.5, padding: '1px 6px' }} onClick={() => handleRenameScheme(ci - 1)}>改名</button>
+                              <button type="button" style={{ fontSize: 10.5, padding: '1px 6px', color: 'var(--status-danger-fg)' }} onClick={() => handleDeleteScheme(ci - 1)}>刪除</button>
+                            </div>
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {schemeCmp.summaryRows.map((row, ri) => (
+                      <tr key={`s-${ri}`}>
+                        <td style={{ fontWeight: 600 }}>{stripTags(row.label)}</td>
+                        {row.values.map((v, ci) => (
+                          <td key={ci} style={{ textAlign: 'center', fontWeight: row.changed ? 700 : 400, color: row.changed ? 'var(--status-danger-fg)' : undefined }}>
+                            {stripTags(v) || '—'}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    {schemeCmp.errors.some(Boolean) && (
+                      <tr>
+                        <td style={{ fontWeight: 600 }}>計算狀態</td>
+                        {schemeCmp.errors.map((err, ci) => (
+                          <td key={ci} style={{ textAlign: 'center', color: err ? 'var(--status-danger-fg)' : 'var(--status-ok-fg)' }}>
+                            {err ? `資料不足：${err}` : '完成'}
+                          </td>
+                        ))}
+                      </tr>
+                    )}
+                    {schemeCmp.diffRows.length > 0 && (
+                      <>
+                        <tr>
+                          <td colSpan={schemeCmp.columns.length + 1} style={{ background: 'var(--surface-elevated)', fontWeight: 700, textAlign: 'center' }}>
+                            ── 不同的輸入欄位（{schemeCmp.diffRows.length}{schemeCmp.extraDiffCount > 0 ? `+${schemeCmp.extraDiffCount}` : ''} 項）──
+                          </td>
+                        </tr>
+                        {schemeCmp.diffRows.map((d, di) => (
+                          <tr key={`d-${di}`}>
+                            <td>{stripTags(d.label)}</td>
+                            {d.values.map((v, ci) => (
+                              <td key={ci} style={{ textAlign: 'center', whiteSpace: 'pre-line', fontSize: 11.5 }}>{v}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Sources (3 Tabs: Method / All Manuals + Search / 18 Typos) & Local Manual PDF Page Jump */}
       {showSourcesModal && sourcesData && (
         <div className="modal-backdrop" onClick={() => setShowSourcesModal(false)}>
-          <div className="modal-card" style={{ maxWidth: 880, maxHeight: '85vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>官方手冊條文出處與勘誤表</h3>
+          <div className="modal-card" style={{ maxWidth: 960, width: '94vw', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <h3 style={{ margin: 0 }}>官方手冊條文出處、PDF 跳頁與勘誤表</h3>
               <button type="button" className="btn-ghost" onClick={() => setShowSourcesModal(false)}><X size={16} /></button>
             </div>
-            <div className="subtabs" style={{ marginBottom: 10 }}>
-              <button type="button" className={`subtab-btn ${sourcesTab === 'method' ? 'active' : ''}`} onClick={() => setSourcesTab('method')}>本方法條文與頁碼 ({sourcesData.rows.length})</button>
-              <button type="button" className={`subtab-btn ${sourcesTab === 'typos' ? 'active' : ''}`} onClick={() => setSourcesTab('typos')}>官方格式勘誤更正 ({sourcesData.typoNotes.length})</button>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '7px 10px', borderRadius: 8, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)', marginBottom: 10, fontSize: 12 }}>
+              <FolderOpen size={14} />
+              <span>本機手冊 PDF 資料夾（已偵測 <strong>{sourcesData.availableManualCount} / {sourcesData.totalManualCount}</strong> 本）：</span>
+              <input
+                type="text"
+                placeholder="輸入或選擇存放官方手冊 PDF 的資料夾路徑（設定後點頁碼即可內嵌跳頁預覽）"
+                value={manualRootInput}
+                onChange={(e) => setManualRootInput(e.target.value)}
+                style={{ flex: 1, minWidth: 220, fontSize: 12 }}
+              />
+              <button type="button" style={{ fontSize: 12 }} onClick={handlePickManualFolder}>
+                {window.eewhDesktop?.selectFolder ? '選擇資料夾' : '套用路徑'}
+              </button>
             </div>
-            {sourcesTab === 'method' ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+              <div className="subtabs" style={{ margin: 0 }}>
+                <button type="button" className={`subtab-btn ${sourcesTab === 'method' ? 'active' : ''}`} onClick={() => setSourcesTab('method')}>本方法條文 ({sourcesData.rows.length})</button>
+                <button type="button" className={`subtab-btn ${sourcesTab === 'all' ? 'active' : ''}`} onClick={() => setSourcesTab('all')}>全部手冊 ({sourcesData.allRows.length})</button>
+                <button type="button" className={`subtab-btn ${sourcesTab === 'typos' ? 'active' : ''}`} onClick={() => setSourcesTab('typos')}>官方格式勘誤 ({sourcesData.typoNotes.length})</button>
+              </div>
+              {sourcesTab !== 'typos' && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Search size={13} />
+                  <input
+                    type="text"
+                    placeholder="搜尋條文、係數、表名或公式…"
+                    value={sourceSearch}
+                    onChange={(e) => setSourceSearch(e.target.value)}
+                    style={{ width: 220, fontSize: 12 }}
+                  />
+                </div>
+              )}
+            </div>
+            {sourcesTab !== 'typos' ? (
               <table className="data-grid" style={{ fontSize: 12 }}>
-                <thead><tr><th>手冊</th><th>項目</th><th>公式／係數</th><th>條文出處</th><th>頁碼</th></tr></thead>
+                <thead><tr><th>手冊</th><th>項目</th><th>公式／係數</th><th>條文出處</th><th>PDF 頁碼</th></tr></thead>
                 <tbody>
-                  {sourcesData.rows.map((r, i) => (
-                    <tr key={i}>
-                      <td>{r.manual}</td><td>{r.item}</td><td className="mono">{r.value}</td><td>{r.reference}</td><td className="mono">{r.page}</td>
-                    </tr>
-                  ))}
+                  {(sourcesTab === 'method' ? sourcesData.rows : sourcesData.allRows)
+                    .filter((r) => {
+                      const q = sourceSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return `${r.manual} ${r.item} ${r.value} ${r.reference} ${r.note}`.toLowerCase().includes(q);
+                    })
+                    .map((r, i) => (
+                      <tr key={i}>
+                        <td>{r.manual}</td>
+                        <td>{r.item}</td>
+                        <td className="mono">{r.value}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{r.reference}</td>
+                        <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                          {r.pageNum ? (
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              style={{ padding: '1px 6px', fontSize: 12, color: r.pdfAvailable ? 'var(--color-primary)' : 'var(--color-muted-foreground)', textDecoration: 'underline' }}
+                              title={r.pdfAvailable ? `點擊開啟手冊並跳至第 ${r.pageNum} 頁` : '請先在上方設定本機官方手冊 PDF 資料夾'}
+                              onClick={() => handleOpenManualPdf(r)}
+                            >
+                              {r.page}
+                            </button>
+                          ) : (r.page || '—')}
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             ) : (
@@ -893,6 +1286,45 @@ export const SuiteWorkbench: React.FC<{
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Built-In Official Manual PDF Page Viewer (#page=N) */}
+      {pdfPreview && (
+        <div className="modal-backdrop" style={{ zIndex: 60 }} onClick={() => setPdfPreview(null)}>
+          <div className="modal-card" style={{ width: 'min(1080px, 95vw)', height: '90vh', display: 'flex', flexDirection: 'column', gap: 8 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>
+                {pdfPreview.manualName} — 第 {pdfPreview.pageNum} 頁（PDF 頁數）
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button type="button" style={{ fontSize: 12 }} onClick={() => setPdfPreview((p) => p ? { ...p, pageNum: Math.max(1, p.pageNum - 1) } : null)}>◀ 上一頁</button>
+                <input
+                  type="number"
+                  min={1}
+                  value={pdfPreview.pageNum}
+                  onChange={(e) => setPdfPreview((p) => p ? { ...p, pageNum: Math.max(1, parseInt(e.target.value, 10) || 1) } : null)}
+                  style={{ width: 64, fontSize: 12, textAlign: 'center' }}
+                />
+                <button type="button" style={{ fontSize: 12 }} onClick={() => setPdfPreview((p) => p ? { ...p, pageNum: p.pageNum + 1 } : null)}>下一頁 ▶</button>
+                <a
+                  href={getManualPdfUrl(pdfPreview.manualKey, pdfPreview.pageNum)}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', border: '1px solid var(--color-border)', borderRadius: 6, textDecoration: 'none', color: 'inherit' }}
+                >
+                  <ExternalLink size={12} />新分頁開啟
+                </a>
+                <button type="button" className="btn-ghost" onClick={() => setPdfPreview(null)}><X size={16} /></button>
+              </div>
+            </div>
+            <iframe
+              key={`${pdfPreview.manualKey}-${pdfPreview.pageNum}`}
+              title={pdfPreview.manualName}
+              src={getManualPdfUrl(pdfPreview.manualKey, pdfPreview.pageNum)}
+              style={{ flex: 1, width: '100%', border: '1px solid var(--color-border)', borderRadius: 6, background: '#fff' }}
+            />
           </div>
         </div>
       )}
