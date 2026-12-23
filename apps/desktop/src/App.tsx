@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, Bug, ChevronDown, ChevronUp, Clock, ImagePlus, Info, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
-import { calculateProject, fetchCrashLog, fetchDemoProject, fetchRulesets } from './api';
+import { calculateProject, fetchCrashLog, fetchDemoProject, fetchFeedbackConfig, fetchRulesets, saveFeedbackConfig, submitFeedbackReport, type FeedbackConfig } from './api';
 import { DrawingImportModal } from './components/DrawingImportModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { ExportView } from './components/ExportView';
@@ -8,7 +8,8 @@ import { OverviewDashboard } from './components/OverviewDashboard';
 import { ReviewModePanel } from './components/ReviewModePanel';
 import { SchemaGrid } from './components/SchemaGrid';
 import { KpiStrip, LeftRail, TopBar } from './components/ShellChrome';
-import type { AssessmentMode, CatalogItem, ChillerUnit, DrawingCandidate, EvidenceImage, FanUnit, FormulaProvenance, HourlyLoadRow, HvacConfig, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, SavingTechSelection, Scenario, ScenarioComparison, SpaceItem, UpdateCheckResult, VrfSystem } from './types';
+import { SuiteWorkbench } from './components/SuiteWorkbench';
+import type { AssessmentMode, CatalogItem, ChillerUnit, DrawingCandidate, EvidenceImage, FanUnit, FormulaProvenance, HourlyLoadRow, HvacConfig, IndividualAcUnit, LightingEntry, NavSection, Project, PumpUnit, RulesetPayload, SavingTechSelection, Scenario, ScenarioComparison, SpaceItem, SuiteProjectState, UpdateCheckResult, VrfSystem } from './types';
 import { compressImageFile } from './utils/imageCompress';
 import { buildStarterProject, SAVING_TECH_SPEC_TEMPLATES, type StarterTemplateKind } from './utils/templates';
 
@@ -35,6 +36,22 @@ export default function App() {
   const [showDrawing, setShowDrawing] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
+  const suiteEdition = project?.suiteState?.activeEdition || null;
+  const setSuiteEdition = (ed: string | null) => {
+    setProject((p) => {
+      if (!p) return p;
+      const prev: SuiteProjectState = p.suiteState || { valuesByMid: {}, declaredByMid: {}, projectInfo: {} };
+      return { ...p, suiteState: { ...prev, activeEdition: ed } };
+    });
+  };
+  const updateSuiteState = (updater: (prev: SuiteProjectState) => SuiteProjectState) => {
+    setDirty(true);
+    setProject((p) => {
+      if (!p) return p;
+      const prev: SuiteProjectState = p.suiteState || { valuesByMid: {}, declaredByMid: {}, projectInfo: {} };
+      return { ...p, suiteState: updater(prev) };
+    });
+  };
   const [provModal, setProvModal] = useState<FormulaProvenance | null>(null);
   const [drawer, setDrawer] = useState<{ kind: 'chiller' | 'vrf'; id: string } | null>(null);
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
@@ -49,6 +66,12 @@ export default function App() {
   const [showBugModal, setShowBugModal] = useState(false);
   const [crashLog, setCrashLog] = useState<{ path: string; content: string; engineVersion: string } | null>(null);
   const [bugIncludeProject, setBugIncludeProject] = useState(false);
+  const [fbCfg, setFbCfg] = useState<FeedbackConfig>({ reportUrl: '', token: '', statsEnabled: false, installId: '' });
+  const [fbCategory, setFbCategory] = useState('問題回報');
+  const [fbDesc, setFbDesc] = useState('');
+  const [fbContact, setFbContact] = useState('');
+  const [fbSending, setFbSending] = useState(false);
+  const [showFbSettings, setShowFbSettings] = useState(false);
   const [hourlyPasteText, setHourlyPasteText] = useState('');
 
   const recordRecent = (name: string, filePath: string | null) => {
@@ -303,7 +326,13 @@ export default function App() {
 
   const handleOpenBugModal = async () => {
     setShowBugModal(true);
-    try { setCrashLog(await fetchCrashLog()); } catch { setCrashLog(null); }
+    try {
+      const [log, cfg] = await Promise.all([fetchCrashLog(), fetchFeedbackConfig()]);
+      setCrashLog(log);
+      setFbCfg(cfg);
+    } catch {
+      setCrashLog(null);
+    }
   };
 
   const handleManualUpdateCheck = async () => {
@@ -384,6 +413,7 @@ export default function App() {
   };
 
   const handleSwitchMode = (mode: AssessmentMode) => {
+    setSuiteEdition(null);
     if (project.assessmentMode === mode) return;
     const nextRuleset: Project['rulesetId'] =
       mode === 'eac_only'
@@ -458,7 +488,7 @@ export default function App() {
         reviewMode={reviewMode} canUndo={undoStack.length > 0} canRedo={redoStack.length > 0}
         onToggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
         onSwitchMode={handleSwitchMode}
-        onToggleReviewMode={() => setReviewMode((v) => !v)}
+        onToggleReviewMode={() => { setSuiteEdition(null); setReviewMode((v) => !v); }}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onNewProject={handleNewProject}
@@ -479,10 +509,10 @@ export default function App() {
       />
 
       <div className={`shell-body ${collapsed ? 'rail-collapsed' : ''}`}>
-        <LeftRail project={project} activeScenario={activeScn} activeSection={section} collapsed={collapsed} onSelectSection={(s) => { setSection(s); setDrawer(null); }} onToggleCollapse={() => setCollapsed((c) => !c)} onEnableFullBers={() => handleSwitchMode('bers_full')} />
+        <LeftRail project={project} activeScenario={activeScn} activeSection={section} collapsed={collapsed} onSelectSection={(s) => { setSuiteEdition(null); setReviewMode(false); setSection(s); setDrawer(null); }} onToggleCollapse={() => setCollapsed((c) => !c)} onEnableFullBers={() => handleSwitchMode('bers_full')} />
 
         <div className="main-column">
-          <KpiStrip project={project} scenario={activeScn} onInspectMetric={setProvModal} />
+          {!suiteEdition && <KpiStrip project={project} scenario={activeScn} onInspectMetric={setProvModal} />}
           <div className="workspace-split">
             <main className="workspace-content">
               {toast && <div className="badge-ok" style={{ padding: '7px 12px', borderRadius: 6, alignSelf: 'flex-start' }}>{toast}</div>}
@@ -493,7 +523,49 @@ export default function App() {
                 </div>
               )}
 
-              {reviewMode ? (
+              {/* Unified contextual edition strip inside the 2 main modes (EEWH vs BERS) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', padding: '6px 10px', borderRadius: 8, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)' }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--color-muted-foreground)', marginRight: 2 }}>
+                  {project.assessmentMode === 'eac_only' ? '綠建築模組：' : '能效模組：'}
+                </span>
+                <button
+                  type="button"
+                  className={`subtab-btn ${!suiteEdition ? 'active' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 12 }}
+                  onClick={() => setSuiteEdition(null)}
+                >
+                  {project.assessmentMode === 'eac_only' ? '多方案空調工作台（照片嵌圖＋14頁Excel）' : '多方案 BERS 工作台（比較＋PASC匯入）'}
+                </button>
+                {(project.assessmentMode === 'eac_only'
+                  ? [
+                      ['2026 綠建築', '2026 EEWH 綠建築評估手冊'],
+                      ['2023 綠建築', '2023 EEWH 綠建築評估手冊'],
+                      ['2019 綠建築', '2019 EEWH 綠建築評估手冊'],
+                      ['2015 綠建築', '2015 EEWH 綠建築評估手冊'],
+                      ['2012 綠建築', '2012 EEWH 綠建築評估手冊'],
+                      ['技術規則', '建築技術規則 綠建築專章（節能）'],
+                    ]
+                  : [
+                      ['2024 BERS 全法（BERSe電費單／R-BERSn／RU／ERP）', '2024 BERS 建築能效評估手冊'],
+                      ['2022 BERS／EB', '2022 BERS／EEWH-EB'],
+                      ['計算工具（EEV／EAC／EL）', '計算工具（EEV／EAC／EL）'],
+                    ]
+                ).map(([label, ed]) => (
+                  <button
+                    key={ed}
+                    type="button"
+                    className={`subtab-btn ${suiteEdition === ed ? 'active' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: 12 }}
+                    onClick={() => { setReviewMode(false); setSuiteEdition(ed); }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {suiteEdition ? (
+                <SuiteWorkbench project={project} selectedEdition={suiteEdition} onChangeSuiteState={updateSuiteState} onNotify={notify} />
+              ) : reviewMode ? (
                 <ReviewModePanel project={project} scenario={activeScn} onNotify={notify} />
               ) : (
                 <>
@@ -645,17 +717,28 @@ export default function App() {
                           { key: 'tag', label: '編號', type: 'text', width: 86 }, { key: 'brandModel', label: '廠牌型號', type: 'text' },
                           { key: 'chillerType', label: '型式', type: 'select', width: 124, options: ['水冷離心', '水冷變頻螺旋', '水冷螺旋', '水冷渦卷', '氣冷螺旋'].map((v) => ({ value: v, label: v })) },
                           { key: 'capacityUsrt', label: '冷凍噸RT', type: 'number', width: 82, step: '0.5', min: 0 }, { key: 'cop', label: 'COP', type: 'number', width: 72, step: '0.05', min: 0, cellTone: (r) => r.cop < 0.1 ? 'danger' : r.cop < 4.5 ? 'warn' : undefined },
-                          { key: 'htFactor', label: 'HTi', type: 'number', width: 66, step: '0.01', min: 0.1 }, { key: 'inputPowerKw', label: '功率kW', type: 'number', width: 80, step: '0.1', min: 0 },
-                          { key: 'units', label: '台數', type: 'number', width: 56, min: 1 },
-                          { key: 'servedAreaM2', label: '面積m²', type: 'number', width: 82, step: '1', min: 0 },
+                          { key: 'htFactor', label: 'HTi', type: 'number', width: 62, step: '0.01', min: 0.1 }, { key: 'inputPowerKw', label: '功率kW', type: 'number', width: 76, step: '0.1', min: 0 },
+                          { key: 'units', label: '台數', type: 'number', width: 52, min: 1 },
+                          { key: 'backupUnits', label: '備載', type: 'number', width: 52, min: 0 },
+                          { key: 'heatRejFactor', label: '散熱修正', type: 'select', width: 88, options: [{ value: 1, label: '1.0 尚可' }, { value: 0.9, label: '0.9 不良' }, { value: 0.8, label: '0.8 極差' }] },
+                          { key: 'servedAreaM2', label: '面積m²', type: 'number', width: 78, step: '1', min: 0 },
                         ]}
                         onSelectRow={(r) => setDrawer({ kind: 'chiller', id: r.id })}
                         onUpdateRow={(id, patch) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: patchList(s.hvac.chillers, id, patch) } }))}
-                        onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, { id: uid('ch'), tag: `CH-${s.hvac.chillers.length + 1}`, brandModel: '', chillerType: '水冷變頻螺旋', capacityUsrt: 100, cop: 5.8, htFactor: 1, inputPowerKw: 60.6, towerPowerKw: 3.7, units: 1, servedAreaM2: 0, servedSpaceIds: [], notes: '' }] } }))}
+                        onAddRow={() => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, { id: uid('ch'), tag: `CH-${s.hvac.chillers.length + 1}`, brandModel: '', chillerType: '水冷變頻螺旋', capacityUsrt: 100, cop: 5.8, htFactor: 1, inputPowerKw: 60.6, towerPowerKw: 3.7, units: 1, backupUnits: 0, heatRejFactor: 1, servedAreaM2: 0, servedSpaceIds: [], notes: '' }] } }))}
                         onDuplicateRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: dupItem(s.hvac.chillers, id, 'ch') } }))}
                         onDeleteRow={(id) => setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: s.hvac.chillers.filter((x) => x.id !== id) } }))}
-                        onPasteRows={(ls) => { setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, ...ls.map((c, i) => ({ id: uid('ch'), tag: c[0] || `CH-${i + 1}`, brandModel: c[1] || '', chillerType: c[2] || '水冷螺旋', capacityUsrt: num(c[3], 80), cop: num(c[4], 5.2), htFactor: 1, inputPowerKw: num(c[5]), towerPowerKw: 3.7, units: Math.max(1, parseInt(c[6] || '1', 10) || 1), servedAreaM2: num(c[7], 0), servedSpaceIds: [], notes: '' }))] } })); notify(`已貼上 ${ls.length} 台主機。`); }}
+                        onPasteRows={(ls) => { setScn((s) => ({ ...s, hvac: { ...s.hvac, chillers: [...s.hvac.chillers, ...ls.map((c, i) => ({ id: uid('ch'), tag: c[0] || `CH-${i + 1}`, brandModel: c[1] || '', chillerType: c[2] || '水冷螺旋', capacityUsrt: num(c[3], 80), cop: num(c[4], 5.2), htFactor: 1, inputPowerKw: num(c[5]), towerPowerKw: 3.7, units: Math.max(1, parseInt(c[6] || '1', 10) || 1), backupUnits: 0, heatRejFactor: 1, servedAreaM2: num(c[7], 0), servedSpaceIds: [], notes: '' }))] } })); notify(`已貼上 ${ls.length} 台主機。`); }}
                       />
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 12, padding: '6px 10px', borderRadius: 6, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)' }}>
+                        <strong>開窗負荷懲罰 BW（2024 BERS 附錄二式 7，TOR ≥ 0.50 時生效）</strong>
+                        <label>TOR: <input type="number" step="0.05" min={0} max={1} className="num" style={{ width: 62 }} value={activeScn.hvac.bwTorRatio ?? 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, bwTorRatio: num(e.target.value, 0) } }))} /></label>
+                        <label>HOR: <input type="number" step="0.05" min={0} max={1} className="num" style={{ width: 62 }} value={activeScn.hvac.bwHorRatio ?? 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, bwHorRatio: num(e.target.value, 0) } }))} /></label>
+                        <label>樓層 Fn: <input type="number" step="1" min={1} className="num" style={{ width: 54 }} value={activeScn.hvac.bwFloors ?? 1} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, bwFloors: Math.max(1, Math.round(num(e.target.value, 1))) } }))} /></label>
+                        <span style={{ color: 'var(--color-muted-foreground)' }}>
+                          → BW = {((activeScn.hvac.bwTorRatio || 0) >= 0.5 ? (1 + ((activeScn.hvac.bwTorRatio || 0) - 0.5) / 1.5 + (activeScn.hvac.bwHorRatio || 0) / Math.max(1, activeScn.hvac.bwFloors || 1)) : 1).toFixed(3)}（備載主機計入 HC、不計入 Ps 與 PPc）
+                        </span>
+                      </div>
                     </div>
                   )}
                   {hvacTab === 'fans' && (
@@ -695,9 +778,21 @@ export default function App() {
                             const pdSum = (f.pdItems || []).reduce((s, c) => s + (pdPaMap[c] || 0), 0) + (f.pdCustomPa || 0);
                             return (
                               <div key={f.id} style={{ fontSize: 12, padding: '6px 8px', borderRadius: 6, background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                                  <strong>{f.tag}（合計 PD = {pdSum.toFixed(0)} Pa）</strong>
-                                  <label>其他自訂壓降(Pa): <input type="number" min={0} step="5" className="num" style={{ width: 68 }} value={f.pdCustomPa || 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { pdCustomPa: num(e.target.value, 0) }) } }))} /></label>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                                  <strong>{f.tag}（合計 PD = {(pdSum + (f.heatRecoveryEff ? Math.max(0, 550 * (f.heatRecoveryEff > 1 ? f.heatRecoveryEff / 100 : f.heatRecoveryEff) - 125) : 0)).toFixed(0)} Pa）</strong>
+                                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                                    <label title="冷凍能力視為全顯熱，SAi 取設計風量與 11℃ 溫差風量之大者">
+                                      <input type="checkbox" checked={Boolean(f.useSa11Correction)} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { useSa11Correction: e.target.checked }) } }))} /> 11℃修正
+                                    </label>
+                                    {f.useSa11Correction && (
+                                      <label>冷房kW: <input type="number" min={0} step="1" className="num" style={{ width: 62 }} value={f.coolingCapacityKw || 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { coolingCapacityKw: num(e.target.value, 0) }) } }))} /></label>
+                                    )}
+                                    <label title="依表 7 馬達額定輸出與極數自動查 FMe">
+                                      <input type="checkbox" checked={Boolean(f.autoMotorEff)} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { autoMotorEff: e.target.checked }) } }))} /> 表7自動FMe
+                                    </label>
+                                    <label title="熱回收壓降 = max(550×焓值效率 - 125, 0) Pa">熱回收(%): <input type="number" min={0} max={100} step="5" className="num" style={{ width: 56 }} value={f.heatRecoveryEff || 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { heatRecoveryEff: num(e.target.value, 0) }) } }))} /></label>
+                                    <label>自訂PD(Pa): <input type="number" min={0} step="5" className="num" style={{ width: 62 }} value={f.pdCustomPa || 0} onChange={(e) => setScn((s) => ({ ...s, hvac: { ...s.hvac, fans: patchList(s.hvac.fans, f.id, { pdCustomPa: num(e.target.value, 0) }) } }))} /></label>
+                                  </div>
                                 </div>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
                                   {activePdTable.map((item) => (
@@ -1129,7 +1224,7 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--color-muted-foreground)' }}>
             <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleManualUpdateCheck(); }} title="檢查 GitHub Releases 是否有新版"><RefreshCw size={12} /> 檢查更新</button>
             <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleOpenBugModal(); }} title="查看本機 crash.log 或匯出除錯包"><Bug size={12} /> 回報／除錯</button>
-            <span className="mono" style={{ fontSize: 11.5 }}>v{activeScn.result?.engineVersion || '0.1.0'} · {activeScn.result?.inputHash || '—'}</span>
+            <span className="mono" style={{ fontSize: 11.5 }}>v{activeScn.result?.engineVersion || '1.0.1'} · {activeScn.result?.inputHash || '—'}</span>
             {diagOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </div>
         </div>
@@ -1220,45 +1315,111 @@ export default function App() {
 
       {showBugModal && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowBugModal(false)}>
-          <div className="modal-card" style={{ width: 'min(600px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ width: 'min(640px, 94vw)', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="card-title"><Bug size={15} /> 除錯紀錄與問題回報（100% 本機離線，絕不自動外傳）</h3>
+              <h3 className="card-title"><Bug size={15} /> 問題回報與除錯紀錄（專屬獨立端點・未設定時 100% 離線）</h3>
               <button type="button" className="btn-ghost" onClick={() => setShowBugModal(false)}><X size={15} /></button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>
-                本機錯誤紀錄檔路徑：<span className="mono">{crashLog?.path || '尚未產生錯誤紀錄'}</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, padding: '6px 10px', borderRadius: 6, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)' }}>
+                <span>專屬 Google Apps Script 端點：{fbCfg.reportUrl ? <strong style={{ color: 'var(--status-ok-fg)' }}>已設定</strong> : <span style={{ color: 'var(--color-muted-foreground)' }}>尚未設定（目前純離線）</span>}</span>
+                <button type="button" style={{ fontSize: 11.5, padding: '3px 8px' }} onClick={() => setShowFbSettings((v) => !v)}>
+                  {showFbSettings ? '收合端點設定' : '設定 Apps Script 端點'}
+                </button>
               </div>
-              <pre style={{ maxHeight: 200, overflow: 'auto', padding: 10, borderRadius: 6, background: 'var(--color-muted)', fontSize: 11.5, margin: 0 }}>
+
+              {showFbSettings && (
+                <div style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: 10, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--color-muted-foreground)' }}>
+                    請依 <code>docs/google-apps-script/README.md</code> 部署自己的 <code>Code.gs</code> 後，將 <code>/exec</code> 網址貼在下方：
+                  </div>
+                  <div className="field"><label>Google Apps Script 網頁應用程式網址（https://.../exec）</label><input type="text" placeholder="https://script.google.com/macros/s/.../exec" value={fbCfg.reportUrl} onChange={(e) => setFbCfg({ ...fbCfg, reportUrl: e.target.value })} /></div>
+                  <div className="field"><label>自訂密鑰 APP_TOKEN（選填，對應 Code.gs 內的 APP_TOKEN）</label><input type="password" placeholder="留空表示不驗密鑰" value={fbCfg.token} onChange={(e) => setFbCfg({ ...fbCfg, token: e.target.value })} /></div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                    <input type="checkbox" checked={fbCfg.statsEnabled} onChange={(e) => setFbCfg({ ...fbCfg, statsEnabled: e.target.checked })} />
+                    允許傳送匿名版本／系統啟動統計（預設關閉，不含任何案件或個資）
+                  </label>
+                  <div style={{ textAlign: 'right' }}>
+                    <button type="button" className="btn-primary" style={{ fontSize: 12 }} onClick={async () => {
+                      try {
+                        const saved = await saveFeedbackConfig({ reportUrl: fbCfg.reportUrl, token: fbCfg.token, statsEnabled: fbCfg.statsEnabled });
+                        setFbCfg(saved);
+                        setShowFbSettings(false);
+                        notify(saved.reportUrl ? '已儲存專屬 Google Apps Script 回報端點！' : '已清除回報端點，恢復 100% 離線模式。');
+                      } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+                    }}>儲存端點設定</button>
+                  </div>
+                </div>
+              )}
+
+              <div className="form-grid">
+                <div className="field">
+                  <label>回報分類</label>
+                  <select value={fbCategory} onChange={(e) => setFbCategory(e.target.value)}>
+                    <option value="問題回報">問題回報 / Bug</option>
+                    <option value="法規計算建議">法規計算建議</option>
+                    <option value="報表格式回饋">報表格式回饋</option>
+                    <option value="功能建議">新功能建議</option>
+                  </select>
+                </div>
+                <div className="field"><label>聯絡方式（選填，方便團隊回覆）</label><input type="text" placeholder="姓名或 Email（可留空）" value={fbContact} onChange={(e) => setFbContact(e.target.value)} /></div>
+              </div>
+              <div className="field">
+                <label>問題或建議說明</label>
+                <textarea rows={3} placeholder="請簡述遇到的問題、操作步驟或法規建議…" value={fbDesc} onChange={(e) => setFbDesc(e.target.value)} style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-foreground)', fontSize: 12.5 }} />
+              </div>
+
+              <div style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}>
+                本機錯誤紀錄檔：<span className="mono">{crashLog?.path || '尚未產生錯誤紀錄'}</span>
+              </div>
+              <pre style={{ maxHeight: 150, overflow: 'auto', padding: 10, borderRadius: 6, background: 'var(--color-muted)', fontSize: 11.5, margin: 0 }}>
                 {crashLog?.content || '目前無任何錯誤或匯出異常紀錄。'}
               </pre>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                 <input type="checkbox" checked={bugIncludeProject} onChange={(e) => setBugIncludeProject(e.target.checked)} />
-                匯出除錯包時一併附加目前專案檔（預設不附加，保護業主隱私）
+                匯出本機除錯包時一併附加目前專案檔（預設不附加，保護業主隱私）
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(`EEWH-BERS Studio v${crashLog?.engineVersion || '0.1.0'}\n${crashLog?.content || 'No crash log'}`);
-                    notify('已複製錯誤紀錄至剪貼簿。');
-                  }}
-                >
-                  複製錯誤資訊
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(`EEWH-BERS Studio v${crashLog?.engineVersion || '1.0.1'}\n${fbDesc}\n${crashLog?.content || 'No crash log'}`);
+                      notify('已複製錯誤紀錄至剪貼簿。');
+                    }}
+                  >
+                    複製紀錄
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bundle = { exportedAt: new Date().toISOString(), engineVersion: crashLog?.engineVersion || '1.0.1', category: fbCategory, description: fbDesc, crashLog: crashLog?.content || '', ...(bugIncludeProject ? { project } : {}) };
+                      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = Object.assign(document.createElement('a'), { href: url, download: `eewh_debug_${Date.now()}.json` });
+                      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+                      notify('已匯出本機除錯包 (.json)。');
+                    }}
+                  >
+                    匯出除錯包 (.json)
+                  </button>
+                </div>
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => {
-                    const bundle = { exportedAt: new Date().toISOString(), engineVersion: crashLog?.engineVersion || '0.1.0', crashLog: crashLog?.content || '', ...(bugIncludeProject ? { project } : {}) };
-                    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-                    const url = URL.createObjectURL(blob);
-                    const a = Object.assign(document.createElement('a'), { href: url, download: `eewh_debug_${Date.now()}.json` });
-                    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-                    notify('已匯出本機除錯包 (.json)。');
+                  disabled={fbSending || !fbDesc.trim() || !fbCfg.reportUrl}
+                  title={!fbCfg.reportUrl ? '請先點上方「設定 Apps Script 端點」填入你部署的 /exec 網址' : '直接送出至你的專屬回報 Google Sheet'}
+                  onClick={async () => {
+                    setFbSending(true);
+                    try {
+                      const r = await submitFeedbackReport({ category: fbCategory, description: fbDesc, contact: fbContact, includeCrashLog: true });
+                      notify(r.message);
+                      if (r.ok) { setFbDesc(''); setShowBugModal(false); }
+                    } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+                    finally { setFbSending(false); }
                   }}
                 >
-                  匯出除錯包 (.json)
+                  {fbSending ? '傳送中…' : '送出至專屬回報表'}
                 </button>
               </div>
             </div>

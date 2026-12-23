@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2, ClipboardCheck, Download, Plus, Trash2 } from 'lucide-react';
-import { downloadReviewOpinionXlsx, runReviewAudit } from '../api';
+import { AlertCircle, AlertTriangle, CheckCircle2, ClipboardCheck, Download, FolderInput, Plus, Trash2 } from 'lucide-react';
+import { downloadReviewOpinionXlsx, fileToBase64, parseSuiteAssessment, runReviewAudit } from '../api';
 import type { AuditClaim, Project, ReviewAuditResult, Scenario } from '../types';
 
 export const ReviewModePanel: React.FC<{
@@ -56,12 +56,44 @@ export const ReviewModePanel: React.FC<{
     }
   };
 
+  const handleImportApplicantDoc = async (file: File | null) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const b64 = await fileToBase64(file);
+      const parsed = await parseSuiteAssessment(file.name, b64);
+      const next = { ...claim };
+      let hits = 0;
+      for (const it of parsed.items) {
+        if (it.kind !== 'declared') continue;
+        const k = it.key.toLowerCase();
+        const n = parseFloat(it.value.replace(/,/g, ''));
+        if (k.includes('eac') && !Number.isNaN(n)) { next.claimedEac = n; hits++; }
+        else if (k.includes('rs42') && !Number.isNaN(n)) { next.claimedRs42 = n; hits++; }
+        else if (k === 'el' && !Number.isNaN(n)) { next.claimedEl = n; hits++; }
+        else if (k.includes('score') && !Number.isNaN(n)) { next.claimedScore = n; hits++; }
+        else if (k.includes('grade')) { next.claimedGrade = it.value.replace(/[第級\s]/g, ''); hits++; }
+        else if (k.includes('hsc') && !Number.isNaN(n)) { next.claimedHsc = n; hits++; }
+      }
+      setClaim(next);
+      onNotify(`已解析申請者評定書「${file.name}」，自動帶入 ${hits} 項宣告值（共擷取 ${parsed.items.length} 筆原文項目）！`);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="card">
         <div className="card-header">
           <h2 className="card-title"><ClipboardCheck size={17} /> 審查模式 — 申請書數值比對與缺件稽核（{scenario.name}）</h2>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 12.5, padding: '5px 10px', border: '1px solid var(--color-border)', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, background: 'var(--color-surface)' }} title="直接匯入申請者提供的評定書 PDF / Word 電子檔，自動抓出宣告數值">
+              <FolderInput size={14} /> 匯入評定書 (PDF/Word)
+              <input type="file" accept=".pdf,.docx" style={{ display: 'none' }} onChange={(e) => { handleImportApplicantDoc(e.target.files?.[0] || null); e.target.value = ''; }} />
+            </label>
             <button type="button" className="btn-primary" disabled={busy} onClick={handleRunAudit}>
               {busy ? '比對中…' : '執行自動複算比對'}
             </button>

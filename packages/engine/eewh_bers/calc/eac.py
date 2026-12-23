@@ -19,6 +19,8 @@ from eewh_bers.rulesets.registry import (
     lookup_chiller_copci,
     lookup_vrf_cspf_base,
 )
+from eewh_bers.suite.engine.efficiency import motor_eff as lookup_motor_eff_table7
+from eewh_bers.suite.engine.equipment import hr_pd as calc_hr_pd, sa_design as calc_sa11_design
 
 SAVING_TECH_MAP = {r.code: r for r in SAVING_TECH_RULES}
 MIN_VALID_COP = 0.1  # Guards against subnormal/zero IEEE-754 overflow (Counterexample #1)
@@ -97,14 +99,17 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
     total_ac_area = sum(s.areaM2 * s.count for s in spaces if s.isAirConditioned and not s.isExempt)
 
     # 1. Central chilled-water plant (2.1 chillers + 2.2 fans + 2.3 pumps + Table 2-4.8/2-4.10)
-    sum_hc_copci = sum_hc_cop_ht = ps_kw = pt_kw = total_usrt = central_usrt = water_cooled_usrt = 0.0
+    sum_hc_copci = sum_hc_cop_ht = ps_kw = pt_kw = total_usrt = central_usrt = running_usrt = water_cooled_running_usrt = 0.0
     for ch in hvac.chillers:
         qty = max(1, ch.units)
+        run_qty = max(0, qty - max(0, ch.backupUnits))
         hc = ch.capacityUsrt * qty
+        run_hc = ch.capacityUsrt * run_qty
         total_usrt += hc
         central_usrt += hc
+        running_usrt += run_hc
         if "氣冷" not in (ch.chillerType or "") and "air" not in (ch.chillerType or "").lower():
-            water_cooled_usrt += hc
+            water_cooled_running_usrt += run_hc
         copci = ch.copciOverride if (ch.copciOverride and ch.copciOverride > 0) else lookup_chiller_copci(ch.chillerType, ch.capacityUsrt)
         if ch.cop < MIN_VALID_COP or not math.isfinite(ch.cop):
             out.diagnostics.append(DiagnosticItem(id=f"diag_ch_cop_{ch.id}", severity="error", module="hvac", targetId=ch.id, field="cop", message=f"冰水主機 {ch.tag}：COP 須 ≥ {MIN_VALID_COP}（避免無效數值或溢位）。"))
@@ -112,9 +117,9 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
         if ch.cop < copci:
             out.diagnostics.append(DiagnosticItem(id=f"diag_ch_low_{ch.id}", severity="warning", module="hvac", targetId=ch.id, field="cop", message=f"冰水主機 {ch.tag}：COP ({ch.cop:.2f}) 低於法定基準 COPci ({copci:.2f})。"))
         sum_hc_copci += hc * copci
-        sum_hc_cop_ht += hc * ch.cop * ch.htFactor
-        ps_kw += (ch.inputPowerKw if ch.inputPowerKw > 0 else (ch.capacityUsrt * 3.517 / ch.cop)) * qty
-        pt_kw += ch.towerPowerKw * qty
+        sum_hc_cop_ht += hc * ch.cop * ch.htFactor * ch.heatRejFactor
+        ps_kw += (ch.inputPowerKw if ch.inputPowerKw > 0 else (ch.capacityUsrt * 3.517 / ch.cop)) * run_qty
+        pt_kw += ch.towerPowerKw * run_qty
 
     # 2.2 Fans: PFci is strictly computed by backend per eq. (2-4.13b) & (2-4.14)
     pd_map = {item.code: item.pd_pa for item in get_pd_table(ruleset_id)}
@@ -127,14 +132,19 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
         if sub_type == "ahu" and f.systemType == "FCU":
             sub_type = "fcu_concealed"
         coeff_info = FAN_SUBTYPE_COEFFS.get(sub_type, FAN_SUBTYPE_COEFFS["ahu"])
-        sai_lps = f.airflowCmm * 1000.0 / 60.0  # 1 CMM = 1000/60 L/s
+        sai_raw_lps = f.airflowCmm * 1000.0 / 60.0  # 1 CMM = 1000/60 L/s
+        sai_lps = calc_sa11_design(sai_raw_lps, f.coolingCapacityKw) if (f.useSa11Correction and f.coolingCapacityKw > 0) else sai_raw_lps
         if sai_lps > 0:
             if sub_type == "ahu":
-                pd_pa = sum(pd_map.get(c, 0.0) for c in f.pdItems) + max(0.0, f.pdCustomPa)
+                pd_pa = sum(pd_map.get(c, 0.0) for c in f.pdItems) + max(0.0, f.pdCustomPa) + calc_hr_pd(f.heatRecoveryEff)
                 pwi = sai_lps * 0.0021 + (pd_pa * sai_lps / 650000.0)
+                if f.autoMotorEff and f.motorPowerKw > 0:
+                    fme = lookup_motor_eff_table7(f.motorPowerKw, f.motorPoles)
+                else:
+                    fme = max(0.5, min(1.0, f.fmeEfficiency if f.fmeEfficiency > 0 else float(coeff_info["defaultFme"])))
             else:
                 pwi = sai_lps * float(coeff_info["coeff"])
-            fme = max(0.5, min(1.0, f.fmeEfficiency if f.fmeEfficiency > 0 else float(coeff_info["defaultFme"])))
+                fme = max(0.5, min(1.0, f.fmeEfficiency if f.fmeEfficiency > 0 else 1.0))
             pfci = (pwi / fme) * q
         elif f.baselinePowerKw and f.baselinePowerKw > 0:
             # Backward compatibility only for legacy/imported summary rows with airflowCmm == 0
@@ -146,6 +156,7 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
 
     # 2.3 Pumps: PPci is strictly computed by backend per eq. (2-4.13a)
     # PPci = 0.698 × SWci + 0.372 × SWhi (SWci = 0.0379 L/s/kW, SWhi = 0.0427 L/s/kW)
+    # Note: backup chillers are included in HC, NOT in running pump capacity PPc.
     sum_ppi = 0.0
     chilled_pumps = [p for p in hvac.pumps if p.pumpRole in ("chilled", "secondary")]
     cond_pumps = [p for p in hvac.pumps if p.pumpRole == "condenser"]
@@ -157,21 +168,23 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
     if legacy_pump_summary:
         sum_ppci = sum((p.baselinePowerKw or 0.0) * max(1, p.units) for p in hvac.pumps)
     else:
+        eff_run_rt = running_usrt if running_usrt > 0 else central_usrt
+        eff_cw_rt = water_cooled_running_usrt if water_cooled_running_usrt > 0 else eff_run_rt
         if chilled_pumps:
             explicit_ch_rt = sum((p.servedCapacityUsrt or 0.0) * max(1, p.units) for p in chilled_pumps if (p.servedCapacityUsrt or 0.0) > 0)
-            ch_kw = (explicit_ch_rt if explicit_ch_rt > 0 else central_usrt) * 3.516
+            ch_kw = (explicit_ch_rt if explicit_ch_rt > 0 else eff_run_rt) * 3.516
             if ch_kw > 0:
                 swci_lps = ch_kw * 0.0379
                 ppci_c = 0.698 * swci_lps
         if cond_pumps:
             explicit_cw_rt = sum((p.servedCapacityUsrt or 0.0) * max(1, p.units) for p in cond_pumps if (p.servedCapacityUsrt or 0.0) > 0)
-            cw_kw = (explicit_cw_rt if explicit_cw_rt > 0 else (water_cooled_usrt or central_usrt)) * 3.516
+            cw_kw = (explicit_cw_rt if explicit_cw_rt > 0 else eff_cw_rt) * 3.516
             if cw_kw > 0:
                 swhi_lps = cw_kw * 0.0427
                 ppci_h = 0.372 * swhi_lps
         sum_ppci = (ppci_c + ppci_h) if (ppci_c + ppci_h) > 0 else sum_ppi
 
-    # Table 2-4.8 (2023) / Table 2-4.10 (2019) saving techs with α3~α5 dependency (*1) & BEMS 60% (*4)
+    # Table 2-4.8 (2023) / Table 2-4.10 (2019) saving techs with α3~α5 dependency (*1), BEMS 60% (*4), & exist opStatus
     active_tech_rules = {r.code: r for r in get_saving_tech_rules(ruleset_id)}
     climate_idx = get_climate_zone_index(meta.city)
     dep_group_sums: dict[str, float] = {"a3": 0.0, "a4": 0.0, "a5": 0.0}
@@ -204,7 +217,7 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
                 ))
         else:
             eff_alpha = 0.0
-        contrib = eff_alpha * max(0.0, min(1.0, s.areaRatio))
+        contrib = eff_alpha * max(0.0, min(1.0, s.areaRatio)) * max(0.0, min(1.0, s.opStatusFactor))
         if rule is not None and rule.dep_group in dep_group_sums:
             dep_group_sums[rule.dep_group] += contrib
         else:
@@ -214,15 +227,24 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
     dep_mult = 0.80 if len(active_dep_groups) >= 3 else (0.90 if len(active_dep_groups) == 2 else 1.0)
     dep_raw = sum(dep_group_sums.values())
     dep_final = dep_raw * dep_mult
-    rm = min(0.30, non_dep_rm + dep_final)
+    r_max = 0.40 if ruleset_id in ("bersn_2024", "eberse_2024", "eewh_2026_bc", "eewh_2026_rs") else 0.30
+    rm = min(r_max, non_dep_rm + dep_final)
     out.rm_credit = round(rm, 4)
     if len(active_dep_groups) >= 2:
         out.provenance.append(FormulaProvenance(
             metric="rmCredit", label="表 2-4.8 節能優惠 Rm（含 α3~α5 相依折減）", value=out.rm_credit,
-            formula="Rm = min(0.30, 其他項 + (α3γ3 + α4γ4 + α5γ5) × 相依係數[兩項0.9 / 三項0.8])",
+            formula=f"Rm = min({r_max:.2f}, 其他項 + (α3γ3 + α4γ4 + α5γ5) × 相依係數[兩項0.9 / 三項0.8])",
             substituted=f"其他 {non_dep_rm:.4f} + 相依組({','.join(active_dep_groups)}) {dep_raw:.4f} × {dep_mult:.1f} = {out.rm_credit:.4f}",
-            citation=f"{citation}（{'2019 表 2-4.10' if is_2019 else '2023 表 2-4.8'} 附註 *1）",
+            citation=f"{citation}（{'2019 表 2-4.10' if is_2019 else '2023/2024 表 2-4.8'} 附註 *1）",
         ))
+
+    # BW facade window-load penalty factor (2024 BERS Appendix 2 eq. 7: TOR >= 50%)
+    if hvac.bwFactorOverride is not None and hvac.bwFactorOverride >= 1.0:
+        bw = hvac.bwFactorOverride
+    elif hvac.bwTorRatio >= 0.50:
+        bw = max(1.0, 1.0 + (hvac.bwTorRatio - 0.50) / 1.5 + hvac.bwHorRatio / max(1, hvac.bwFloors))
+    else:
+        bw = 1.0
 
     chiller_area_sum = sum(ch.servedAreaM2 for ch in hvac.chillers if ch.servedAreaM2 > 0)
     central_area = chiller_area_sum or hvac.centralServedAreaM2 or sum(space_area.get(sid, 0.0) for ch in hvac.chillers for sid in set(ch.servedSpaceIds))
@@ -249,12 +271,14 @@ def calculate_eac(hvac: HvacConfig, meta: BuildingMeta, spaces: list[SpaceItem],
                 citation=f"{citation}（式 2-4.15：低於 50RT 中央空調計算方法）",
             ))
         else:
-            ec = round(_finite((prs * cr + prf * fr + prp * pr + prt) - rm, 1.0, floor_min, 3.0), eac_digits)
+            ace = bw * (prs * cr + prf * fr + prp * pr + prt)
+            ec = round(_finite(ace - rm, 1.0, floor_min, 3.0), eac_digits)
             out.eac_central, out.chiller_ratio, out.fan_ratio, out.pump_ratio = ec, round(cr, 3), round(fr, 3), round(pr, 3)
+            bw_prefix = f"{bw:.3f}×" if bw > 1.0 else ""
             out.provenance.append(FormulaProvenance(
                 metric="eacCentral", label="中央冰水空調 EAC", value=ec,
-                formula="max(0.40, PRs×[Σ(HCi×COPci)/Σ(HCi×COPi×HTi)] + PRf×[ΣPFi/ΣPFci] + PRp×[ΣPPi/ΣPPci] + PRt - Rm)",
-                substituted=f"max(0.40, {prs:.3f}×{cr:.3f} + {prf:.3f}×{fr:.3f} + {prp:.3f}×{pr:.3f} + {prt:.3f} - {rm:.3f}) = {ec:.3f}",
+                formula="max(0.40, BW×(PRs×[Σ(HCi×COPci)/Σ(HCi×COPi×HTi×散熱)] + PRf×[ΣPFi/ΣPFci] + PRp×[ΣPPi/ΣPPci] + PRt) - Rm)",
+                substituted=f"max(0.40, {bw_prefix}({prs:.3f}×{cr:.3f} + {prf:.3f}×{fr:.3f} + {prp:.3f}×{pr:.3f} + {prt:.3f}) - {rm:.3f}) = {ec:.3f}",
                 citation=f"{citation}（2.1 主機 / 2.2 風機式 2-4.13b·{pd_table_ref} / 2.3 水泵式 2-4.13a / {'表 2-4.10' if is_2019 else '表 2-4.8'}）",
             ))
             if hvac.fans:

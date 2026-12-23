@@ -1,4 +1,7 @@
-import type { AuditClaim, DrawingInspectResponse, ExcelInspectResponse, Project, ReviewAuditResult, RulesetPayload, ScenarioComparison } from './types';
+import type {
+  AuditClaim, DrawingInspectResponse, ExcelInspectResponse, Project, ReviewAuditResult, RulesetPayload, ScenarioComparison,
+  SuiteAssessmentParseResult, SuiteComputeResult, SuiteDrawingParseResult, SuiteMethodsPayload, SuiteSourcesPayload,
+} from './types';
 
 const port = new URLSearchParams(window.location.search).get('enginePort') || '8788';
 export const ENGINE_BASE = `http://127.0.0.1:${port}`;
@@ -24,6 +27,11 @@ export const inspectExcelFile = (filename: string, contentBase64: string) => req
 export const inspectDrawingFile = (filename: string, contentBase64: string) => req<DrawingInspectResponse>('/import/drawing/inspect', { filename, contentBase64 });
 export const runReviewAudit = (project: Project, scenarioId: string, claim: AuditClaim) => req<ReviewAuditResult>('/review/audit', { project, scenarioId, claim });
 export const fetchCrashLog = () => req<{ path: string; content: string; engineVersion: string }>('/diagnostics/crash-log');
+export interface FeedbackConfig { reportUrl: string; token: string; statsEnabled: boolean; installId: string }
+export const fetchFeedbackConfig = () => req<FeedbackConfig>('/feedback/config');
+export const saveFeedbackConfig = (cfg: { reportUrl: string; token: string; statsEnabled: boolean }) => req<FeedbackConfig>('/feedback/config', cfg);
+export const submitFeedbackReport = (payload: { kind?: string; category?: string; description: string; contact?: string; includeCrashLog?: boolean }) =>
+  req<{ ok: boolean; message: string; reason?: string }>('/feedback/submit', payload);
 
 export async function downloadReviewOpinionXlsx(project: Project, scenarioId: string, claim: AuditClaim): Promise<void> {
   const res = await fetch(`${ENGINE_BASE}/review/export-xlsx`, {
@@ -87,3 +95,43 @@ export const fileToBase64 = (file: File): Promise<string> =>
     r.onerror = () => reject(new Error('讀取檔案失敗'));
     r.readAsDataURL(file);
   });
+
+// --- Vendored 47-method / 30-template All-Editions Suite API ---
+export const fetchSuiteMethods = () => req<SuiteMethodsPayload>('/suite/methods');
+export const computeSuiteMethod = (mid: string, values: Record<string, unknown>, declared?: Record<string, string>) =>
+  req<SuiteComputeResult>('/suite/compute', { mid, values, declared: declared || {} });
+export const reuseSuiteInputs = (srcMid: string, srcValues: Record<string, unknown>, dstMid: string) =>
+  req<{ reusedCount: number; values: Record<string, unknown> }>('/suite/reuse', { srcMid, srcValues, dstMid });
+export const fetchSuiteSources = (mid: string) => req<SuiteSourcesPayload>(`/suite/sources?mid=${encodeURIComponent(mid)}`);
+export const checkSuiteExportBlanks = (mid: string, values: Record<string, unknown>, projectInfo: Record<string, string>, templateKey?: string | null) =>
+  req<{ templateKey: string | null; templateName: string; missing: { key: string; label: string; hint: string }[] }>('/suite/export-check', { mid, values, projectInfo, templateKey: templateKey || null });
+export const parseSuiteAssessment = (filename: string, contentBase64: string) =>
+  req<SuiteAssessmentParseResult>('/suite/assessment/parse', { filename, contentBase64 });
+export const parseSuiteDrawing = (payload: { filename: string; contentBase64: string; aiEnabled?: boolean; aiUrl?: string; aiKey?: string; aiModel?: string }) =>
+  req<SuiteDrawingParseResult>('/suite/drawing/parse', payload);
+
+async function downloadSuiteBlob(endpoint: string, body: unknown, filename: string): Promise<void> {
+  const res = await fetch(`${ENGINE_BASE}${endpoint}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try { msg = (await res.json()).detail || msg; } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const downloadSuiteDocx = (mid: string, values: Record<string, unknown>, projectInfo: Record<string, string>, templateKey?: string | null, label?: string) =>
+  downloadSuiteBlob('/suite/export-docx', { mid, values, projectInfo, templateKey: templateKey || null }, `${projectInfo['案名'] || 'EEWH'}_${label || templateKey || '評定書'}.docx`);
+
+export const downloadSuiteXlsx = (mid: string, values: Record<string, unknown>, projectInfo: Record<string, string>) =>
+  downloadSuiteBlob('/suite/export-xlsx', { mid, values, projectInfo }, `${projectInfo['案名'] || 'EEWH'}_官方計算表.xlsx`);
+
+export const downloadSuiteReviewXlsx = (mid: string, values: Record<string, unknown>, declared: Record<string, string>, projectInfo: Record<string, string>) =>
+  downloadSuiteBlob('/suite/export-review-xlsx', { mid, values, declared, projectInfo }, `${projectInfo['案名'] || 'EEWH'}_審查意見表.xlsx`);

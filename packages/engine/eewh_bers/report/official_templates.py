@@ -25,6 +25,17 @@ import openpyxl
 from openpyxl.cell.cell import MergedCell
 
 from eewh_bers.models import Project, Scenario
+from eewh_bers.suite.gui.fonts import unify_docx as _unify_docx
+
+
+def _save_docx_bytes(doc: Document) -> bytes:
+    buf = BytesIO()
+    doc.save(buf)
+    try:
+        _unify_docx(buf)
+    except Exception:
+        pass
+    return buf.getvalue()
 from eewh_bers.report.ooxml import (
     _pack_docx,
     _package_xlsx,
@@ -740,9 +751,7 @@ def fill_tabc_eberse_master_docx(project: Project, scenario_id: str | None = Non
 
     _append_appendix_photos_section(doc, prj)
 
-    buf = BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
+    return _save_docx_bytes(doc)
 
 
 def _replace_docx_placeholders(doc: Any, mapping: dict[str, str]) -> None:
@@ -893,9 +902,7 @@ def fill_eewh_bc_application_docx(project: Project, scenario_id: str | None = No
 
     _append_appendix_photos_section(doc, prj)
 
-    buf = BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
+    return _save_docx_bytes(doc)
 
 
 def fill_eewh_hvac_plan_docx(project: Project, scenario_id: str | None = None) -> bytes | None:
@@ -981,9 +988,7 @@ def fill_eewh_hvac_plan_docx(project: Project, scenario_id: str | None = None) -
     _append_hsc_chapter6_tables(doc, prj, scn)
     _append_appendix_photos_section(doc, prj)
 
-    buf = BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
+    return _save_docx_bytes(doc)
 
 
 def build_eewh_bc_application_docx(project: Project, scenario_id: str | None = None) -> bytes:
@@ -1755,9 +1760,7 @@ def inject_custom_docx_template(template_path: str | Path, project: Project, sce
                 new_t = _replace_text(p.text, mapping)
                 if new_t != p.text:
                     p.text = new_t
-    buf = BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
+    return _save_docx_bytes(doc)
 
 
 def inject_custom_xlsx_template(template_path: str | Path, project: Project, scenario_id: str | None = None) -> bytes:

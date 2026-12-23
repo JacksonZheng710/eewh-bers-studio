@@ -54,7 +54,7 @@ jobs:
 
       - name: Run Python engine regression & zero-PII tests
         working-directory: packages/engine
-        run: python -m unittest tests.test_engine -v
+        run: python -m unittest tests.test_engine tests.test_suite_integration -v
 
       - name: Install desktop dependencies
         working-directory: apps/desktop

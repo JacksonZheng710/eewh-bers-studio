@@ -26,7 +26,9 @@ export interface SpaceItem {
 export interface ChillerUnit {
   id: string; tag: string; brandModel: string; chillerType: string;
   capacityUsrt: number; cop: number; copciOverride?: number | null; htFactor: number;
-  inputPowerKw: number; towerPowerKw: number; units: number; servedAreaM2?: number; servedSpaceIds: string[]; notes: string;
+  inputPowerKw: number; towerPowerKw: number; units: number;
+  backupUnits?: number; heatRejFactor?: number;
+  servedAreaM2?: number; servedSpaceIds: string[]; notes: string;
 }
 
 export type FanSubType = 'ahu' | 'fcu_concealed' | 'fcu_exposed' | 'split_concealed' | 'split_exposed';
@@ -35,8 +37,10 @@ export interface FanUnit {
   id: string; tag: string; systemType: 'AHU' | 'FCU' | 'PAU' | 'ERV';
   fanSubType?: FanSubType;
   mode: 'detailed' | 'no_airside';
-  airflowCmm: number; staticPressurePa: number; motorPowerKw: number;
-  fmeEfficiency?: number; pdItems?: string[]; pdCustomPa?: number;
+  airflowCmm: number; coolingCapacityKw?: number; useSa11Correction?: boolean;
+  staticPressurePa: number; motorPowerKw: number;
+  motorPoles?: 2 | 4 | 6; autoMotorEff?: boolean;
+  fmeEfficiency?: number; pdItems?: string[]; heatRecoveryEff?: number; pdCustomPa?: number;
   baselinePowerKw?: number | null; units: number; notes: string;
 }
 
@@ -73,6 +77,7 @@ export interface SavingTechSelection {
   areaRatio: number;
   systemKind?: 'ahu' | 'fcu' | 'vrf';
   bemsHeatSourceOnly?: boolean;
+  opStatusFactor?: number;
   customAlpha?: number | null;
   controlSpecNote?: string;
   evidenceImages?: EvidenceImage[];
@@ -97,6 +102,7 @@ export interface HvacConfig {
   centralServedAreaM2: number; inacFactor: number; eewh2019TFactor?: number; eewh2019RsFactor?: number;
   smallCentralMode?: 'auto' | 'force_small' | 'force_standard';
   smallCentralEe?: number;
+  bwTorRatio?: number; bwHorRatio?: number; bwFloors?: number; bwFactorOverride?: number | null;
   chillers: ChillerUnit[]; fans: FanUnit[];
   pumps: PumpUnit[]; vrfSystems: VrfSystem[]; individualUnits: IndividualAcUnit[]; savingTechs: SavingTechSelection[];
   hourlyLoad?: HourlyLoadConfig;
@@ -149,10 +155,18 @@ export interface CatalogItem {
   cspf?: number | null; powerKw?: number | null; efficiencyTier?: number | null; watts?: number | null; efficacyLmW?: number | null; notes: string;
 }
 
+export interface SuiteProjectState {
+  activeEdition?: string | null;
+  activeMid?: string;
+  valuesByMid: Record<string, Record<string, unknown>>;
+  declaredByMid: Record<string, Record<string, string>>;
+  projectInfo: Record<string, string>;
+}
+
 export interface Project {
   schemaVersion: number; id: string; assessmentMode: AssessmentMode; rulesetId: RulesetId;
   meta: BuildingMeta; spaces: SpaceItem[]; scenarios: Scenario[]; activeScenarioId: string;
-  catalog: CatalogItem[]; appendixPhotos?: EvidenceImage[]; projectPath?: string | null;
+  catalog: CatalogItem[]; appendixPhotos?: EvidenceImage[]; suiteState?: SuiteProjectState; projectPath?: string | null;
 }
 
 export interface ScenarioComparison {
@@ -250,6 +264,95 @@ export interface DrawingInspectResponse {
   format: string;
   totalTextLines: number;
   candidates: DrawingCandidate[];
+}
+
+export interface SuiteFieldSpec {
+  key: string;
+  label: string;
+  kind: 'float' | 'int' | 'choice' | 'bool' | 'text' | 'table' | 'header';
+  default: unknown;
+  unit: string;
+  tip: string;
+  decimals: number;
+  optional: boolean;
+  rows: number;
+  show: [string, unknown[]][];
+  guide: string;
+  fold: boolean;
+  hint: string;
+  multiline: boolean;
+  rowLabels: string[];
+  options?: string[];
+  columns?: SuiteFieldSpec[];
+}
+
+export interface SuiteMethodSpec {
+  mid: string;
+  edition: string;
+  btype: string;
+  name: string;
+  desc: string;
+  fields: SuiteFieldSpec[];
+  defaults: Record<string, unknown>;
+}
+
+export interface SuiteTypoNote {
+  source: string;
+  original: string;
+  fixed: string;
+  basis: string;
+}
+
+export interface SuiteMethodsPayload {
+  suiteVersion: string;
+  aiDefaultUrl: string;
+  editionTabs: { short: string; edition: string; btypes: string[] }[];
+  methods: SuiteMethodSpec[];
+  docFields: { group: string; key: string; hint: string }[];
+  typoNotes: SuiteTypoNote[];
+}
+
+export interface SuiteComputeResult {
+  ok: boolean;
+  error?: string;
+  title?: string;
+  summary?: { label: string; value: string }[];
+  sections?: { title: string; headers: string[] | null; rows: string[][] }[];
+  checks?: { item: string; passed: boolean; detail: string }[];
+  notes?: string[];
+  outputs?: Record<string, unknown>;
+  sanityWarnings: string[];
+  missingItems: { key: string; label: string; definite: boolean }[];
+  declaredDiffs?: { item: string; declared: string; calculated: string }[];
+  templateKey?: string | null;
+  templateName?: string;
+  extraKey?: string | null;
+  extraName?: string;
+}
+
+export interface SuiteSourcesPayload {
+  mid: string;
+  rows: { group: string; manual: string; item: string; value: string; reference: string; page: string; note: string }[];
+  typoNotes: SuiteTypoNote[];
+}
+
+export interface SuiteAssessmentParseResult {
+  filename: string;
+  pageCount: number;
+  hasText: boolean;
+  detectedMid: string | null;
+  methodWhy: string;
+  items: { kind: string; key: string; label: string; value: string; page: number; context: string }[];
+  tableCount: number;
+  tables: { category: string; title: string; page: number; rows: Record<string, unknown>[] }[];
+}
+
+export interface SuiteDrawingParseResult {
+  filename: string;
+  pageCount?: number;
+  tables: { category: string; title: string; page: number; rows: Record<string, unknown>[] }[];
+  fallbackCandidates?: DrawingCandidate[];
+  notes: string[];
 }
 
 export interface UpdateCheckResult {

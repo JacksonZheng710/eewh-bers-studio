@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 from pydantic import BaseModel, Field
 
@@ -80,6 +80,8 @@ class ChillerUnit(BaseModel):
     inputPowerKw: float = Field(default=0.0, ge=0.0)
     towerPowerKw: float = Field(default=0.0, ge=0.0)
     units: int = Field(default=1, ge=1)
+    backupUnits: int = Field(default=0, ge=0)
+    heatRejFactor: float = Field(default=1.0, ge=0.5, le=1.0)
     servedAreaM2: float = Field(default=0.0, ge=0.0)
     servedSpaceIds: list[str] = Field(default_factory=list)
     notes: str = ""
@@ -92,10 +94,15 @@ class FanUnit(BaseModel):
     fanSubType: Literal["ahu", "fcu_concealed", "fcu_exposed", "split_concealed", "split_exposed"] = "ahu"
     mode: Literal["detailed", "no_airside"] = "detailed"
     airflowCmm: float = Field(default=0.0, ge=0.0)
+    coolingCapacityKw: float = Field(default=0.0, ge=0.0)
+    useSa11Correction: bool = False
     staticPressurePa: float = Field(default=0.0, ge=0.0)
     motorPowerKw: float = Field(default=0.0, ge=0.0)
+    motorPoles: Literal[2, 4, 6] = 4
+    autoMotorEff: bool = False
     fmeEfficiency: float = Field(default=0.865, gt=0.0, le=1.0)
     pdItems: list[str] = Field(default_factory=list)
+    heatRecoveryEff: float = Field(default=0.0, ge=0.0, le=100.0)
     pdCustomPa: float = Field(default=0.0, ge=0.0)
     baselinePowerKw: float | None = None  # Deprecated: PFci is strictly computed by backend per eq. (2-4.13b)/(2-4.14)
     units: int = Field(default=1, ge=1)
@@ -164,6 +171,7 @@ class SavingTechSelection(BaseModel):
     areaRatio: float = Field(default=1.0, ge=0.0, le=1.0)
     systemKind: Literal["ahu", "fcu", "vrf"] = "ahu"
     bemsHeatSourceOnly: bool = False
+    opStatusFactor: float = Field(default=1.0, ge=0.0, le=1.0)
     customAlpha: float | None = None
     controlSpecNote: str = ""
     evidenceImages: list[EvidenceImage] = Field(default_factory=list)
@@ -214,6 +222,10 @@ class HvacConfig(BaseModel):
     eewh2019RsFactor: float = Field(default=0.0, ge=0.0, le=1.0)
     smallCentralMode: Literal["auto", "force_small", "force_standard"] = "auto"
     smallCentralEe: float = Field(default=0.0, ge=0.0, le=0.60)
+    bwTorRatio: float = Field(default=0.0, ge=0.0, le=1.0)
+    bwHorRatio: float = Field(default=0.0, ge=0.0, le=1.0)
+    bwFloors: int = Field(default=1, ge=1)
+    bwFactorOverride: float | None = Field(default=None, ge=1.0, le=3.0)
     chillers: list[ChillerUnit] = Field(default_factory=list)
     fans: list[FanUnit] = Field(default_factory=list)
     pumps: list[PumpUnit] = Field(default_factory=list)
@@ -376,6 +388,14 @@ class CatalogItem(BaseModel):
     notes: str = ""
 
 
+class SuiteProjectState(BaseModel):
+    activeEdition: str | None = None
+    activeMid: str = ""
+    valuesByMid: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    declaredByMid: dict[str, dict[str, str]] = Field(default_factory=dict)
+    projectInfo: dict[str, str] = Field(default_factory=dict)
+
+
 class Project(BaseModel):
     schemaVersion: int = 1
     id: str = Field(default_factory=lambda: _uid("prj"))
@@ -387,4 +407,5 @@ class Project(BaseModel):
     activeScenarioId: str = ""
     catalog: list[CatalogItem] = Field(default_factory=list)
     appendixPhotos: list[EvidenceImage] = Field(default_factory=list)
+    suiteState: SuiteProjectState = Field(default_factory=SuiteProjectState)
     projectPath: str | None = None

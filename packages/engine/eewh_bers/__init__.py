@@ -1,5 +1,5 @@
 """EEWH-BERS Studio calculation, import, and reporting engine."""
 
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "1.0.1"
 
 __all__ = ["ENGINE_VERSION"]

@@ -61,20 +61,20 @@ export const TopBar: React.FC<{
         <div className="top-brand">
           <img src={appIcon} alt="EEWH-BERS" style={{ width: 24, height: 24, borderRadius: 6, flexShrink: 0 }} />
           <span className="project-title" title={project.meta.projectName}>{project.meta.projectName}</span>
-          <div className="mode-switch" role="group" aria-label="快速切換評估模式（綠建築空調 vs 建築能效）">
+          <div className="mode-switch" role="group" aria-label="快速切換評估模式（綠建築 EEWH vs 建築能效 BERS）">
             <button
               type="button"
               className={project.assessmentMode === 'eac_only' ? 'active' : ''}
               onClick={() => onSwitchMode('eac_only')}
-              title="切換為純綠建築空調計算（EAC / RS42 / Ren2），已輸入的照明與外殼資料仍會保留"
+              title="綠建築評估 EEWH（內含多方案空調工作台＋2012～2026全年代綠建築與技術規則專法）"
             >
-              <Leaf size={13} />綠建築空調
+              <Leaf size={13} />綠建築 EEWH
             </button>
             <button
               type="button"
               className={project.assessmentMode === 'bers_full' ? 'active' : ''}
               onClick={() => onSwitchMode('bers_full')}
-              title="切換為完整建築能效評估（BERS：空調＋照明＋外殼＋EUI*/SCORE/等級）"
+              title="建築能效評估 BERS（內含多方案 BERS 工作台＋2024/2022 BERSe電費單／R-BERSn／RU／ERP 與計算工具）"
             >
               <Zap size={13} />建築能效 BERS
             </button>

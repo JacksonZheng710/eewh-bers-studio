@@ -26,6 +26,8 @@ def main() -> None:
 
     entry = engine_dir / "eewh_bers" / "__main__.py"
     masters_src = engine_dir / "eewh_bers" / "report" / "masters"
+    suite_templates_src = engine_dir / "eewh_bers" / "suite" / "templates" / "official"
+    suite_data_src = engine_dir / "eewh_bers" / "suite" / "data"
     data_sep = ";" if os.name == "nt" else ":"
     excludes = [
         "PyQt5", "PyQt6", "PySide2", "PySide6", "shiboken6", "tkinter", "_tkinter",
@@ -54,9 +56,15 @@ def main() -> None:
         str(work_dir),
         "--add-data",
         f"{masters_src}{data_sep}eewh_bers/report/masters",
+        "--add-data",
+        f"{suite_templates_src}{data_sep}eewh_bers/suite/templates/official",
+        "--add-data",
+        f"{suite_data_src}{data_sep}eewh_bers/suite/data",
         *exclude_args,
         "--hidden-import",
         "eewh_bers.api",
+        "--hidden-import",
+        "eewh_bers.suite_api",
         "--hidden-import",
         "uvicorn.logging",
         "--hidden-import",
@@ -67,6 +75,8 @@ def main() -> None:
         "uvicorn.lifespan.on",
         "--hidden-import",
         "pypdf",
+        "--hidden-import",
+        "pypdfium2",
         str(entry),
     ]
     print("Running:", " ".join(cmd))

@@ -1,0 +1,5 @@
+"""Suite version and optional endpoints (Apps Script cleared for independent deployment)."""
+VERSION = "1.0.20"
+UPDATE_SOURCE = ""
+REPORT_URL = ""
+AI_URL = "https://140.128.84.103"

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from eewh_bers import ENGINE_VERSION
 from eewh_bers.calc.bers import calculate_all_scenarios, compare_scenarios
+from eewh_bers.feedback_client import load_feedback_config, save_feedback_config, submit_feedback
 from eewh_bers.importers.excel_import import import_excel_sheet, inspect_excel_workbook
 from eewh_bers.importers.pasc_import import import_pasc_project_folder
 from eewh_bers.io.drawing_import import inspect_drawing_bytes
@@ -26,6 +27,7 @@ from eewh_bers.report.ooxml import build_docx_bytes, build_excel_bytes, export_d
 from eewh_bers.report.pdf_export import build_pdf_bytes, export_pdf_file
 from eewh_bers.review import export_review_opinion_xlsx, run_review_audit
 from eewh_bers.rulesets.registry import serialize_rulesets_payload
+from eewh_bers.suite_api import router as suite_router
 
 CRASH_LOG_PATH = Path(tempfile.gettempdir()) / "eewh_bers_studio_crash.log"
 
@@ -40,6 +42,7 @@ def _log_crash(context: str, exc: Exception) -> None:
 
 app = FastAPI(title="EEWH-BERS Studio Engine", version=ENGINE_VERSION)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.include_router(suite_router)
 
 _MIME = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -261,3 +264,46 @@ def post_review_export_xlsx(req: ReviewReq) -> Response:
 def get_crash_log() -> dict[str, Any]:
     text = CRASH_LOG_PATH.read_text(encoding="utf-8", errors="ignore")[-8000:] if CRASH_LOG_PATH.exists() else ""
     return {"path": str(CRASH_LOG_PATH), "content": text, "engineVersion": ENGINE_VERSION}
+
+
+class FeedbackConfigReq(BaseModel):
+    reportUrl: str = ""
+    token: str = ""
+    statsEnabled: bool = False
+
+
+class FeedbackSubmitReq(BaseModel):
+    kind: str = "report"
+    category: str = "問題回報"
+    description: str = ""
+    contact: str = ""
+    includeCrashLog: bool = True
+    event: str = ""
+
+
+@app.get("/feedback/config")
+def get_feedback_config() -> dict[str, Any]:
+    return load_feedback_config()
+
+
+@app.post("/feedback/config")
+def post_feedback_config(req: FeedbackConfigReq) -> dict[str, Any]:
+    try:
+        return save_feedback_config(req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/feedback/submit")
+def post_feedback_submit(req: FeedbackSubmitReq) -> dict[str, Any]:
+    tail = ""
+    if req.includeCrashLog and CRASH_LOG_PATH.exists():
+        tail = CRASH_LOG_PATH.read_text(encoding="utf-8", errors="ignore")[-4000:]
+    return submit_feedback(
+        kind=req.kind,
+        category=req.category,
+        description=req.description,
+        contact=req.contact,
+        crash_tail=tail,
+        event=req.event,
+    )
