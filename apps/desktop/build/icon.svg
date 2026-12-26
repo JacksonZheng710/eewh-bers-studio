@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <filter id="grainB" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.95  0 0 0 0 0.93  0 0 0 0 0.87  0 0 0 0.04 0" in="noise" result="tint"/>
+      <feComposite operator="in" in="tint" in2="SourceGraphic"/>
+    </filter>
+    <clipPath id="clipB"><rect x="0" y="0" width="1024" height="1024" rx="188"/></clipPath>
+    <linearGradient id="bgB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E4636"/>
+      <stop offset="100%" stop-color="#122B21"/>
+    </linearGradient>
+    <linearGradient id="brassB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#DFB878"/>
+      <stop offset="100%" stop-color="#B78541"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#clipB)">
+    <rect width="1024" height="1024" fill="url(#bgB)"/>
+    <!-- Subtle architectural compass circle in background -->
+    <circle cx="512" cy="512" r="392" fill="none" stroke="#F3EFE3" stroke-opacity="0.10" stroke-width="3"/>
+    <circle cx="512" cy="512" r="316" fill="none" stroke="#F3EFE3" stroke-opacity="0.06" stroke-width="2" stroke-dasharray="10 14"/>
+
+    <!-- Isometric Architectural Sculpture (3 interlocking green-building terraced volumes) -->
+    <!-- Back shadow prism -->
+    <polygon points="512,188 784,344 784,656 512,812 240,656 240,344" fill="#0D2018" opacity="0.55"/>
+
+    <!-- Volume 1: Tall Ivory Sunlit Left-Rear Facade -->
+    <polygon points="512,174 268,314 268,690 512,550" fill="#F3EFE3"/>
+    <!-- Volume 1 Top Terrace -->
+    <polygon points="512,174 636,246 392,386 268,314" fill="#FAF8F2"/>
+    <!-- Architectural recessed window slit on ivory facade -->
+    <polygon points="334,378 448,312 448,354 334,420" fill="#18382B"/>
+    <polygon points="334,458 448,392 448,434 334,500" fill="#18382B"/>
+    <polygon points="334,538 448,472 448,514 334,580" fill="#18382B"/>
+
+    <!-- Volume 2: Mid-tone Sage Atrium Right Wall -->
+    <polygon points="512,318 756,458 756,704 512,844" fill="#5E8E78"/>
+    <!-- Volume 2 Sunlit Roof Slab -->
+    <polygon points="512,318 636,246 756,458 512,598" fill="#8BB5A0" opacity="0.28"/>
+    <polygon points="512,418 756,558 756,704 512,844" fill="#46735F"/>
+
+    <!-- Volume 3: Warm Architectural Brass Daylight Plane (floating cantilever ribbon) -->
+    <polygon points="512,456 792,294 792,346 512,508" fill="url(#brassB)"/>
+    <polygon points="240,612 512,456 512,508 240,664" fill="#C99A55" opacity="0.92"/>
+    <!-- Subtle inner atrium courtyard accent -->
+    <polygon points="512,542 686,642 512,742 338,642" fill="#F3EFE3"/>
+    <polygon points="512,586 626,652 512,718 398,652" fill="#1A3B2D"/>
+
+    <rect width="1024" height="1024" fill="#fff" filter="url(#grainB)"/>
+  </g>
+</svg>

@@ -540,9 +540,9 @@ export default function App() {
               )}
 
               {/* Unified contextual edition strip inside the 2 main modes (EEWH vs BERS) */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', padding: '6px 10px', borderRadius: 8, background: 'var(--surface-elevated)', border: '1px solid var(--color-border)' }}>
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--color-muted-foreground)', marginRight: 2 }}>
-                  {project.assessmentMode === 'eac_only' ? '綠建築模組：' : '能效模組：'}
+              <div className="edition-strip">
+                <span className="edition-strip-label">
+                  {project.assessmentMode === 'eac_only' ? '綠建築模組' : '能效模組'}
                 </span>
                 <button
                   type="button"
@@ -1264,7 +1264,7 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--color-muted-foreground)' }}>
             <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleManualUpdateCheck(); }} title="檢查 GitHub Releases 是否有新版"><RefreshCw size={12} /> 檢查更新</button>
             <button type="button" className="btn-ghost" style={{ fontSize: 11.5, padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); handleOpenBugModal(); }} title="查看本機 crash.log 或匯出除錯包"><Bug size={12} /> 回報／除錯</button>
-            <span className="mono" style={{ fontSize: 11.5 }}>v{activeScn.result?.engineVersion || '1.0.2'} · {activeScn.result?.inputHash || '—'}</span>
+            <span className="mono" style={{ fontSize: 11.5 }}>v{activeScn.result?.engineVersion || '1.0.3'} · {activeScn.result?.inputHash || '—'}</span>
             {diagOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </div>
         </div>
@@ -1424,7 +1424,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard?.writeText(`EEWH-BERS Studio v${crashLog?.engineVersion || '1.0.2'}\n${fbDesc}\n${crashLog?.content || 'No crash log'}`);
+                      navigator.clipboard?.writeText(`EEWH-BERS Studio v${crashLog?.engineVersion || '1.0.3'}\n${fbDesc}\n${crashLog?.content || 'No crash log'}`);
                       notify('已複製錯誤紀錄至剪貼簿。');
                     }}
                   >
@@ -1433,7 +1433,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      const bundle = { exportedAt: new Date().toISOString(), engineVersion: crashLog?.engineVersion || '1.0.2', category: fbCategory, description: fbDesc, crashLog: crashLog?.content || '', ...(bugIncludeProject ? { project } : {}) };
+                      const bundle = { exportedAt: new Date().toISOString(), engineVersion: crashLog?.engineVersion || '1.0.3', category: fbCategory, description: fbDesc, crashLog: crashLog?.content || '', ...(bugIncludeProject ? { project } : {}) };
                       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
                       const url = URL.createObjectURL(blob);
                       const a = Object.assign(document.createElement('a'), { href: url, download: `eewh_debug_${Date.now()}.json` });

@@ -82,33 +82,37 @@ export const TopBar: React.FC<{
         </div>
 
         <div className="top-actions">
-          <button type="button" className="btn-ghost" onClick={onUndo} disabled={!canUndo} title="復原（Ctrl+Z）" style={{ padding: '4px 6px' }}><Undo2 size={14} /></button>
-          <button type="button" className="btn-ghost" onClick={onRedo} disabled={!canRedo} title="重做（Ctrl+Y）" style={{ padding: '4px 6px' }}><Redo2 size={14} /></button>
-          <button type="button" onClick={onNewProject} title="建立新專案或套用範本"><FilePlus2 size={14} />新案</button>
-          <button type="button" onClick={onOpenProject} title="開啟 .eewh.json 專案檔（Ctrl+O）"><FolderOpen size={14} />開啟</button>
+          <button type="button" className="tool-btn" onClick={onUndo} disabled={!canUndo} title="復原（Ctrl+Z）" style={{ padding: '4px 6px' }}><Undo2 size={14} /></button>
+          <button type="button" className="tool-btn" onClick={onRedo} disabled={!canRedo} title="重做（Ctrl+Y）" style={{ padding: '4px 6px' }}><Redo2 size={14} /></button>
+          <span className="toolbar-sep" />
+          <button type="button" className="tool-btn" onClick={onNewProject} title="建立新專案或套用範本"><FilePlus2 size={14} />新案</button>
+          <button type="button" className="tool-btn" onClick={onOpenProject} title="開啟 .eewh.json 或舊版 .eewh 專案檔（Ctrl+O）"><FolderOpen size={14} />開啟</button>
           <button
             type="button"
+            className={`tool-btn ${dirty ? 'tool-dirty' : ''}`}
             onClick={(e) => onSaveProject(e.shiftKey)}
             title={currentFilePath ? `儲存專案至 ${currentFilePath}（Ctrl+S；Shift+點擊可另存新檔）` : '儲存專案檔 .eewh.json（Ctrl+S）'}
-            style={dirty ? { borderColor: 'var(--color-accent)', fontWeight: 600 } : undefined}
           >
             <Save size={14} />{dirty ? '儲存*' : '儲存'}
           </button>
-          <button type="button" onClick={onOpenExcelImport} title="從 Excel 批次匯入空間與設備"><FileSpreadsheet size={14} />Excel</button>
-          {onOpenDrawingImport && <button type="button" onClick={onOpenDrawingImport} title="讀取 PDF / DXF 圖說擷取設備規格"><FileSearch size={14} />圖說</button>}
+          <span className="toolbar-sep" />
+          <button type="button" className="tool-btn" onClick={onOpenExcelImport} title="從 Excel 批次匯入空間與設備"><FileSpreadsheet size={14} />Excel</button>
+          {onOpenDrawingImport && <button type="button" className="tool-btn" onClick={onOpenDrawingImport} title="讀取 PDF / DXF 圖說擷取設備規格"><FileSearch size={14} />圖說</button>}
           {onToggleReviewMode && (
             <button
               type="button"
+              className={`tool-btn ${reviewMode ? 'tool-warn' : ''}`}
               onClick={onToggleReviewMode}
               title="切換【做案子】與【審查模式（比對申請書＋匯出審查意見表）】"
-              style={reviewMode ? { background: 'var(--status-warn-bg)', color: 'var(--status-warn-fg)', borderColor: 'var(--status-warn-fg)', fontWeight: 700 } : undefined}
             >
               <ClipboardCheck size={14} />{reviewMode ? '審查中' : '審查'}
             </button>
           )}
+          <span className="toolbar-sep" />
           <button type="button" className="btn-primary" onClick={onCalculate} disabled={calculating} title="重新計算（Ctrl+Enter）"><Calculator size={14} />{calculating ? '計算中…' : '計算'}</button>
-          <button type="button" onClick={onOpenExport}><Download size={14} />輸出</button>
-          <button type="button" className="btn-ghost" onClick={onToggleTheme} aria-label="切換亮暗主題">{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}</button>
+          <button type="button" className="tool-btn" onClick={onOpenExport} title="前往報表預覽與輸出"><Download size={14} />輸出</button>
+          <span className="toolbar-sep" />
+          <button type="button" className="tool-btn" onClick={onToggleTheme} aria-label="切換亮暗主題" style={{ padding: '4px 6px' }}>{theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}</button>
         </div>
       </header>
 
@@ -250,16 +254,15 @@ export const LeftRail: React.FC<{
 
 export const KpiStrip: React.FC<{ project: Project; scenario: Scenario; onInspectMetric: (p: FormulaProvenance) => void }> = ({ project, scenario, onInspectMetric }) => {
   const res = scenario.result;
-  const chip = (metric: string, label: string, val: string, sub?: string, pct?: number, tone: 'ok' | 'warn' | 'danger' = 'ok') => {
+  const chip = (metric: string, label: string, val: string, sub?: string, tone: 'ok' | 'warn' | 'danger' | 'neutral' = 'neutral') => {
     const pv = res?.provenance.find((p) => p.metric === metric);
-    const barColor = tone === 'ok' ? 'var(--color-primary)' : tone === 'warn' ? 'var(--status-warn-fg)' : 'var(--status-danger-fg)';
     return (
       <button key={metric} type="button" className="kpi-chip" disabled={!pv} onClick={() => pv && onInspectMetric(pv)} style={{ opacity: scenario.stale ? 0.65 : 1 }} title={pv ? '點擊檢視公式與代入明細' : undefined}>
-        <span className="kpi-label"><span>{label}</span>{pv && <Info size={11} />}</span>
-        <span className="kpi-value">{val}{sub && <span style={{ fontSize: 11, fontWeight: 500, marginLeft: 5, color: 'var(--color-muted-foreground)' }}>{sub}</span>}</span>
-        {pct !== undefined && (
-          <div className="kpi-spark"><div className="kpi-spark-fill" style={{ width: `${Math.max(6, Math.min(100, pct))}%`, background: barColor }} /></div>
-        )}
+        <span className="kpi-label"><span>{label}</span>{pv && <Info size={10} />}</span>
+        <span className={`kpi-value ${tone !== 'neutral' ? `tone-${tone}` : ''}`}>
+          {val}
+          {sub && <span style={{ fontSize: 10.5, fontWeight: 500, marginLeft: 5, color: 'var(--color-muted-foreground)' }}>{sub}</span>}
+        </span>
       </button>
     );
   };
@@ -269,13 +272,11 @@ export const KpiStrip: React.FC<{ project: Project; scenario: Scenario; onInspec
         {chip(
           'eacFinal', '空調 EAC', res ? res.eacFinal.toFixed(3) : '—',
           res ? (res.eacPass ? '合格' : '偏高') : undefined,
-          res ? Math.max(0, (1.2 - res.eacFinal) / 0.8) * 100 : undefined,
-          res ? (res.eacPass ? 'ok' : 'danger') : 'ok',
+          res ? (res.eacPass ? 'ok' : 'danger') : 'neutral',
         )}
         {chip(
           'rs42ByEac', `RS42 (${project.meta.eewhCategory})`, res ? res.rs42ByEac.toFixed(2) : '—',
           res ? `/${res.rs42Max.toFixed(0)}分` : undefined,
-          res && res.rs42Max > 0 ? (res.rs42ByEac / res.rs42Max) * 100 : undefined,
           res && res.rs42ByEac > 0 ? 'ok' : 'warn',
         )}
         {project.assessmentMode === 'bers_full' && (
@@ -283,30 +284,26 @@ export const KpiStrip: React.FC<{ project: Project; scenario: Scenario; onInspec
             {chip(
               'elFinal', '照明 EL', res ? res.elFinal.toFixed(3) : '—',
               res ? `${res.averageLpd.toFixed(1)} W/m²` : undefined,
-              res ? Math.max(0, (1.2 - res.elFinal) / 0.8) * 100 : undefined,
-              res ? (res.elFinal <= 0.8 ? 'ok' : res.elFinal <= 1.0 ? 'warn' : 'danger') : 'ok',
+              res ? (res.elFinal <= 0.8 ? 'ok' : res.elFinal <= 1.0 ? 'warn' : 'danger') : 'neutral',
             )}
             {chip(
               'eevFinal', '外殼 EEV', res ? res.eevFinal.toFixed(3) : '—',
               res?.eevModeUsed === 'direct_input' ? '直入' : '自算',
-              res ? (res.eevFinal / 0.8) * 100 : undefined,
-              'ok',
+              'neutral',
             )}
             {chip(
               'euiStar', 'EUI*', res ? res.euiStar.toFixed(1) : '—', 'kWh/m²·yr',
-              res && res.euimax > 0 ? Math.max(0, (1 - res.euiStar / res.euimax) * 100) : undefined,
               res && res.euiStar <= res.euig ? 'ok' : 'warn',
             )}
             {chip(
               'score', 'SCORE', res ? res.score.toFixed(1) : '—', '分',
-              res ? res.score : undefined,
-              res ? (res.score >= 70 ? 'ok' : res.score >= 50 ? 'warn' : 'danger') : 'ok',
+              res ? (res.score >= 70 ? 'ok' : res.score >= 50 ? 'warn' : 'danger') : 'neutral',
             )}
           </>
         )}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        {scenario.stale && <span className="badge-warn"><AlertTriangle size={13} />資料已修改，請按「計算」更新</span>}
+        {scenario.stale && <span className="badge-warn"><AlertTriangle size={12} />資料已修改，請按「計算」</span>}
         {res && project.assessmentMode === 'bers_full' && <span className="grade-badge" style={{ background: gradeColor(res.grade) }}>{res.gradeLabel}</span>}
         {res && project.assessmentMode === 'eac_only' && <span className={res.eacPass ? 'badge-ok' : 'badge-danger'}>{res.eacPass ? `RS42 ${res.rs42ByEac.toFixed(2)}/${res.rs42Max.toFixed(0)} 分` : 'EAC 未達標'}</span>}
       </div>
