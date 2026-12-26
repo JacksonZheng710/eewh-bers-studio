@@ -11,8 +11,8 @@
       height: 380px;
       overflow: hidden;
       font-family: "Microsoft JhengHei", "PingFang TC", "Segoe UI", system-ui, sans-serif;
-      background: #071318;
-      color: #f8fafc;
+      background: #171A18;
+      color: #F4F2EC;
     }
     .splash {
       position: relative;
@@ -22,33 +22,29 @@
       flex-direction: column;
       justify-content: space-between;
       padding: 32px 36px 22px;
-      background:
-        radial-gradient(circle at 82% 24%, rgba(16, 185, 129, 0.30) 0%, rgba(16, 185, 129, 0.0) 48%),
-        radial-gradient(circle at 14% 86%, rgba(14, 165, 233, 0.22) 0%, rgba(14, 165, 233, 0.0) 45%),
-        linear-gradient(135deg, #06131a 0%, #0b2228 52%, #071722 100%);
-      border: 1px solid rgba(52, 211, 153, 0.28);
+      background: linear-gradient(145deg, #191D1B 0%, #1D2823 65%, #161816 100%);
+      border: 1px solid rgba(221, 218, 208, 0.18);
       overflow: hidden;
     }
-    /* Subtle architectural blueprint grid */
+    /* Subtle architectural drafting grid */
     .grid-bg {
       position: absolute;
       inset: 0;
       background-image:
-        linear-gradient(rgba(148, 163, 184, 0.055) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(148, 163, 184, 0.055) 1px, transparent 1px);
-      background-size: 28px 28px;
+        linear-gradient(rgba(239, 236, 228, 0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(239, 236, 228, 0.045) 1px, transparent 1px);
+      background-size: 24px 24px;
       pointer-events: none;
     }
-    /* Architectural energy emblem on right */
+    /* Subtle architectural drafting compass mark */
     .art-orb {
       position: absolute;
       right: -36px;
       top: -28px;
-      width: 260px;
-      height: 260px;
+      width: 240px;
+      height: 240px;
       border-radius: 50%;
-      border: 1px solid rgba(52, 211, 153, 0.18);
-      box-shadow: inset 0 0 60px rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(221, 218, 208, 0.10);
       pointer-events: none;
     }
     .art-orb::after {
@@ -56,8 +52,7 @@
       position: absolute;
       inset: 28px;
       border-radius: 50%;
-      border: 1px dashed rgba(56, 189, 248, 0.24);
-      animation: spinSlow 24s linear infinite;
+      border: 1px dashed rgba(90, 166, 134, 0.22);
     }
     @keyframes spinSlow {
       from { transform: rotate(0deg); }
@@ -211,7 +206,7 @@
           <div style="font-size:10.5px;color:#94a3b8;">Desktop Engineering Workbench</div>
         </div>
       </div>
-      <span class="ver-pill">v1.0.2 · 2026 Edition</span>
+      <span class="ver-pill">v1.0.3 · 2026 Edition</span>
     </div>
 
     <div class="hero">

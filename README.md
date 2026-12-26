@@ -114,7 +114,7 @@ npm run pack:win   # Windows .exe + 免安裝 .zip
 npm run pack:mac   # macOS .dmg + .zip（需於 macOS 執行）
 ```
 
-> 本專案已設定 GitHub Actions（[.github/workflows/release.yml](./.github/workflows/release.yml)），推送 `v*` 標籤（如 `v1.0.2`）即自動於雲端建置 Windows 與 macOS 安裝檔並發布至 Releases。
+> 本專案已設定 GitHub Actions（[.github/workflows/release.yml](./.github/workflows/release.yml)），推送 `v*` 標籤（如 `v1.0.3`）即自動於雲端建置 Windows 與 macOS 安裝檔並發布至 Releases。
 
 ---
 

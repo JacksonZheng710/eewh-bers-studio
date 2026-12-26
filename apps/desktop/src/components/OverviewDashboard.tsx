@@ -10,18 +10,18 @@ const SCALE = [
 ] as const;
 
 const RingGauge: React.FC<{ value: number; max: number; color?: string }> = ({ value, max, color = 'var(--color-primary)' }) => {
-  const r = 20;
+  const r = 19;
   const circ = 2 * Math.PI * r;
   const pct = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
   return (
-    <svg width="52" height="52" viewBox="0 0 52 52" style={{ flexShrink: 0 }} aria-hidden="true">
-      <circle cx="26" cy="26" r={r} fill="none" stroke="var(--color-border)" strokeWidth="5" />
+    <svg width="46" height="46" viewBox="0 0 46 46" style={{ flexShrink: 0 }} aria-hidden="true">
+      <circle cx="23" cy="23" r={r} fill="none" stroke="var(--color-border)" strokeWidth="2.5" />
       <circle
-        cx="26" cy="26" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round"
+        cx="23" cy="23" r={r} fill="none" stroke={color} strokeWidth="2.5"
         strokeDasharray={circ} strokeDashoffset={circ * (1 - pct)}
-        transform="rotate(-90 26 26)" style={{ transition: 'stroke-dashoffset 320ms ease' }}
+        transform="rotate(-90 23 23)" style={{ transition: 'stroke-dashoffset 260ms ease' }}
       />
-      <text x="26" y="29" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--color-foreground)" fontFamily="var(--font-mono)">
+      <text x="23" y="26" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--color-foreground)" fontFamily="var(--font-mono)">
         {Math.round(pct * 100)}%
       </text>
     </svg>
@@ -50,11 +50,11 @@ export const OverviewDashboard: React.FC<{
           <h3 className="card-title"><BarChart3 size={17} />建築能效分級尺規（{scenario.name}）</h3>
           <span className="grade-badge" style={{ background: gradeColor(res.grade) }}>{res.gradeLabel} · {res.score.toFixed(1)} 分</span>
         </div>
-        <div style={{ position: 'relative', paddingTop: 28 }}>
+        <div style={{ position: 'relative', paddingTop: 26 }}>
           <div className="ruler-pointer mono" style={{ left: `${Math.max(4, Math.min(96, res.score))}%` }}>{res.score.toFixed(1)} 分</div>
-          <div style={{ display: 'flex', height: 28, borderRadius: 7, overflow: 'hidden', border: '1px solid var(--color-border)', boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.12)' }}>
+          <div style={{ display: 'flex', height: 24, borderRadius: 3, overflow: 'hidden', border: '1px solid var(--color-border-strong)' }}>
             {SCALE.map(([g, w, c]) => (
-              <div key={g} style={{ width: `${w}%`, background: c, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11.5, fontWeight: 700, opacity: res.grade === g ? 1 : 0.82 }}>
+              <div key={g} style={{ width: `${w}%`, background: c, color: '#FAF9F5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, borderRight: g !== '1+' ? '1px solid rgba(255,255,255,0.22)' : 'none', opacity: res.grade === g ? 1 : 0.78 }}>
                 {g}
               </div>
             ))}
@@ -114,10 +114,10 @@ export const OverviewDashboard: React.FC<{
           const pv = b.metric ? res.provenance.find((p) => p.metric === b.metric) : undefined;
           return (
             <div key={b.label} style={{ display: 'grid', gridTemplateColumns: '155px 1fr 215px', alignItems: 'center', gap: 10 }}>
-              <div style={{ fontSize: 13, fontWeight: 500 }}>{b.label}</div>
-              <div style={{ position: 'relative', height: 17, background: 'var(--color-muted)', borderRadius: 4, overflow: 'hidden' }}>
+              <div style={{ fontSize: 12.5, fontWeight: 500 }}>{b.label}</div>
+              <div style={{ position: 'relative', height: 14, background: 'var(--color-rail)', border: '1px solid var(--color-border)', borderRadius: 2, overflow: 'hidden' }}>
                 <div style={{ width: `${Math.min(100, (b.value / b.max) * 100)}%`, height: '100%', background: good ? 'var(--color-primary)' : 'var(--status-warn-fg)' }} />
-                <div style={{ position: 'absolute', left: `${Math.min(100, (b.target / b.max) * 100)}%`, top: 0, bottom: 0, width: 2.5, background: 'var(--color-foreground)' }} />
+                <div style={{ position: 'absolute', left: `${Math.min(100, (b.target / b.max) * 100)}%`, top: 0, bottom: 0, width: 2, background: 'var(--color-foreground)' }} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
                 <span className="mono" style={{ fontWeight: 700 }}>{b.value.toFixed(3)}</span>

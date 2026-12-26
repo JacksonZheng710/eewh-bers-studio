@@ -1,59 +1,61 @@
-/* Design Tokens — EEWH-BERS Studio (Light Default + Dark OLED Slate) */
-/* Source of truth: design-system/eewh-bers-studio/MASTER.md & tokens.json */
+/* Design Tokens — EEWH-BERS Studio ("Architectural Paper & Ink") */
+/* Warm drafting paper surfaces, deep pine ink primary, crisp 1px structural rules, zero SaaS fluff */
 
 :root {
-  /* 3-Tier Surface Depth (Canvas -> Rail -> Elevated Card) */
-  --color-background: #F1F5F9;
-  --color-rail: #F8FAFC;
-  --color-card: #FFFFFF;
-  --color-card-foreground: #0F172A;
-  --color-muted: #EEF2F6;
-  --color-muted-foreground: #475569;
-  --color-row-alt: #FAFBFD;
-  --color-glass: rgba(255, 255, 255, 0.86);
+  /* Architectural Paper Depth (Drafting Canvas -> Recessed Stone Rail -> Cotton Paper Sheet) */
+  --color-background: #F4F3EE;
+  --color-rail: #ECEAE3;
+  --color-card: #FDFCFA;
+  --color-card-foreground: #1C1B18;
+  --color-muted: #E5E2D9;
+  --color-muted-foreground: #5E5B52;
+  --color-row-alt: #F7F6F1;
+  --color-glass: #F4F3EE;
+  --surface-elevated: #F4F3EE;
+  --color-surface: #FDFCFA;
 
-  /* Brand & Actions (Emerald Green — distinct from PASC-TW Panasonic Blue) */
-  --color-primary: #047857;
-  --color-primary-hover: #065F46;
-  --color-on-primary: #FFFFFF;
-  --color-secondary: #1E293B;
-  --color-on-secondary: #FFFFFF;
-  --color-accent: #059669;
-  --color-on-accent: #FFFFFF;
-  --color-accent-soft: rgba(5, 150, 105, 0.10);
+  /* Architectural Ink Accent (Deep Pine Ink — calm, authoritative, non-neon) */
+  --color-primary: #1E4D3B;
+  --color-primary-hover: #15392B;
+  --color-on-primary: #FAF9F5;
+  --color-secondary: #2C2A25;
+  --color-on-secondary: #FAF9F5;
+  --color-accent: #27634C;
+  --color-on-accent: #FAF9F5;
+  --color-accent-soft: rgba(30, 77, 59, 0.08);
 
-  /* Text & Borders */
-  --color-foreground: #0F172A;
-  --color-border: #E2E8F0;
-  --color-border-strong: #CBD5E1;
-  --color-ring: #059669;
+  /* Ink & Drafting Hairlines */
+  --color-foreground: #1C1B18;
+  --color-border: #DDDAD0;
+  --color-border-strong: #C5C0B2;
+  --color-ring: #1E4D3B;
 
-  /* Semantic Status */
-  --status-ok-fg: #047857;
-  --status-ok-bg: #ECFDF5;
-  --status-warn-fg: #B45309;
-  --status-warn-bg: #FEF3C7;
-  --status-danger-fg: #DC2626;
-  --status-danger-bg: #FEE2E2;
-  --status-info-fg: #0369A1;
-  --status-info-bg: #E0F2FE;
+  /* Mineral / Architectural Semantic Pigments */
+  --status-ok-fg: #1E4D3B;
+  --status-ok-bg: #EBF3EF;
+  --status-warn-fg: #9A4A10;
+  --status-warn-bg: #FBF1E4;
+  --status-danger-fg: #A32626;
+  --status-danger-bg: #FBEAEA;
+  --status-info-fg: #1D4E6B;
+  --status-info-bg: #EAF1F6;
 
-  /* BERS Rating Scale (1+ to 7) */
-  --bers-1plus-bg: #065F46;
-  --bers-1-bg: #047857;
-  --bers-2-bg: #15803D;
-  --bers-3-bg: #4D7C0F;
-  --bers-4-bg: #A16207;
-  --bers-5-bg: #C2410C;
-  --bers-6-bg: #B91C1C;
-  --bers-7-bg: #7F1D1D;
-  --bers-badge-fg: #FFFFFF;
+  /* BERS Rating Scale (1+ to 7 — Mineral Print Palette) */
+  --bers-1plus-bg: #153B2C;
+  --bers-1-bg: #1F5741;
+  --bers-2-bg: #366F4D;
+  --bers-3-bg: #61783A;
+  --bers-4-bg: #9C6E24;
+  --bers-5-bg: #B55024;
+  --bers-6-bg: #9E2E2A;
+  --bers-7-bg: #6E2120;
+  --bers-badge-fg: #FAF9F5;
 
   /* Typography */
   --font-body: "IBM Plex Sans", "Noto Sans TC", "Microsoft JhengHei UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+  --font-mono: "JetBrains Mono", "Consolas", ui-monospace, monospace;
 
-  /* Density 8/10 Spacing & Layout */
+  /* Engineering Density Spacing & Crisp Geometry */
   --space-xs: 2px;
   --space-sm: 4px;
   --space-md: 8px;
@@ -62,56 +64,59 @@
   --space-2xl: 24px;
   --space-3xl: 32px;
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
 
-  --topbar-height: 44px;
-  --kpistrip-height: 56px;
-  --rail-width: 248px;
-  --drawer-width: 380px;
-  --row-height: 36px;
+  --topbar-height: 42px;
+  --kpistrip-height: 44px;
+  --rail-width: 240px;
+  --drawer-width: 360px;
+  --row-height: 33px;
 
-  /* Elevation (Hairline + Soft Ambient Shadow) */
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 14px 30px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
+  /* Flat Drafting Elevation (hairlines do the work; shadows reserved strictly for overlays) */
+  --shadow-sm: none;
+  --shadow-md: 0 2px 8px rgba(28, 27, 24, 0.08);
+  --shadow-lg: 0 12px 28px rgba(28, 27, 24, 0.16);
 }
 
 :root[data-theme="dark"] {
-  --color-background: #0B1120;
-  --color-rail: #111827;
-  --color-card: #182235;
-  --color-card-foreground: #F8FAFC;
-  --color-muted: #222D42;
-  --color-muted-foreground: #94A3B8;
-  --color-row-alt: rgba(255, 255, 255, 0.025);
-  --color-glass: rgba(17, 24, 39, 0.86);
+  /* Warm Graphite Blueprint Dark Mode */
+  --color-background: #161513;
+  --color-rail: #1C1B18;
+  --color-card: #22201C;
+  --color-card-foreground: #EFECE4;
+  --color-muted: #2B2823;
+  --color-muted-foreground: #A6A195;
+  --color-row-alt: #1E1C19;
+  --color-glass: #1C1B18;
+  --surface-elevated: #1C1B18;
+  --color-surface: #22201C;
 
-  --color-primary: #22C55E;
-  --color-primary-hover: #4ADE80;
-  --color-on-primary: #0F172A;
-  --color-secondary: #334155;
-  --color-on-secondary: #F8FAFC;
-  --color-accent: #22C55E;
-  --color-on-accent: #0F172A;
-  --color-accent-soft: rgba(34, 197, 94, 0.16);
+  --color-primary: #5AA686;
+  --color-primary-hover: #71BA9B;
+  --color-on-primary: #141311;
+  --color-secondary: #34312B;
+  --color-on-secondary: #EFECE4;
+  --color-accent: #5AA686;
+  --color-on-accent: #141311;
+  --color-accent-soft: rgba(90, 166, 134, 0.14);
 
-  --color-foreground: #F8FAFC;
-  --color-border: #334155;
-  --color-border-strong: #475569;
-  --color-ring: #4ADE80;
+  --color-foreground: #EFECE4;
+  --color-border: #33302A;
+  --color-border-strong: #47433B;
+  --color-ring: #5AA686;
 
-  --status-ok-fg: #4ADE80;
-  --status-ok-bg: rgba(34, 197, 94, 0.16);
-  --status-warn-fg: #FBBF24;
-  --status-warn-bg: rgba(251, 191, 36, 0.16);
-  --status-danger-fg: #F87171;
-  --status-danger-bg: rgba(239, 68, 68, 0.18);
-  --status-info-fg: #38BDF8;
-  --status-info-bg: rgba(56, 189, 248, 0.16);
+  --status-ok-fg: #6BBF9B;
+  --status-ok-bg: rgba(90, 166, 134, 0.14);
+  --status-warn-fg: #E2A14E;
+  --status-warn-bg: rgba(226, 161, 78, 0.14);
+  --status-danger-fg: #E0706B;
+  --status-danger-bg: rgba(224, 112, 107, 0.15);
+  --status-info-fg: #6AAED6;
+  --status-info-bg: rgba(106, 174, 214, 0.14);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 14px 28px rgba(0, 0, 0, 0.6);
+  --shadow-sm: none;
+  --shadow-md: 0 3px 10px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 14px 32px rgba(0, 0, 0, 0.56);
 }
